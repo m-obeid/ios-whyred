@@ -117,6 +117,7 @@ typedef GLDEBUGPROC GLDEBUGPROCKHR;
 #define GL_ACTIVE_UNIFORMS              0x8b86
 #define GL_CURRENT_PROGRAM              0x8b8d
 #define FETCH_UNIT                      15
+#define IMAGE_NAMES                     16384
 #define FETCH_PROGRAMS                  4096
 #define GL_SAMPLER_2D                   0x8b5e
 #define GL_READ_FRAMEBUFFER             0x8ca8
@@ -249,8 +250,9 @@ struct eagl {
 	id object;                      /* the EAGLContext */
 	struct redwood_gl *gl;
 	unsigned long api;
-	struct image images[256];
-	unsigned image_count;
+	struct image images[2048];              /* (256 were full on the home screen: textures left without a picture) */
+	unsigned image_count, most_images;
+	uint16_t image_at[IMAGE_NAMES];         /* a texture's place in images[], + 1; 0: none (names past the end: looked for) */
 	GLuint framebuffer;             /* the one bound */
 	GLuint colour;                  /* ... and the texture that is its colour attachment (0: none, or no texture) */
 	GLuint reader;                  /* a framebuffer of ours, to read a texture back */
@@ -509,10 +511,10 @@ summary(struct eagl *e)
 	say("redwood-gl: after %u frames: %llu calls, %llu draws and %llu triangles a frame on average; the most in one: "
 	    "%u calls, %u triangles; %llu us a frame, of which %llu handing the commands on, %llu waiting for the picture "
 	    "to be drawn and %llu copying it out, and before each %llu making textures of IOSurfaces; %u IOSurfaces were "
-	    "the textures' memory, %u had to be copied; %u barriers, %u target reads; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
+	    "the textures' memory, %u had to be copied; %u barriers, %u target reads; %u textures with IOSurfaces at most; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
 	    e->frames, e->all_calls / frames, e->all_draws / frames, e->all_triangles / frames, e->most_calls,
 	    e->most_triangles, e->frame_us / frames, e->flush_us / frames, e->wait_us / frames, e->readback_us / frames,
-	    e->attach_us / frames, e->shared, e->refused, e->barriers, e->fetches, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
+	    e->attach_us / frames, e->shared, e->refused, e->barriers, e->fetches, e->most_images, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
 	{
 		/* topaz profile: inside GL calls (Mesa) vs. the rest of the frame (CoreAnimation), cores, top entries */
 		unsigned top[5] = { 0, 0, 0, 0, 0 };
@@ -547,6 +549,9 @@ summary(struct eagl *e)
 static struct image *
 image_of(struct eagl *e, GLuint texture)
 {
+	if (texture < IMAGE_NAMES) {
+		return e->image_at[texture] != 0 ? &e->images[e->image_at[texture] - 1] : NULL;
+	}
 	for (unsigned i = 0; i < e->image_count; i++) {
 		if (e->images[i].texture == texture) {
 			return &e->images[i];
@@ -566,6 +571,12 @@ image_new(struct eagl *e, GLuint texture, IOSurfaceRef surface)
 			return NULL;
 		}
 		image = &e->images[e->image_count++];
+		if (texture < IMAGE_NAMES) {
+			e->image_at[texture] = (uint16_t)e->image_count;
+		}
+		if (e->image_count > e->most_images) {
+			e->most_images = e->image_count;
+		}
 	} else {
 		if (image->mirror != 0) {
 			glDeleteTextures(1, &image->mirror);
@@ -590,6 +601,12 @@ image_forget(struct eagl *e, GLuint texture)
 		}
 		CFRelease(image->surface);
 		*image = e->images[--e->image_count];
+		if (image != &e->images[e->image_count] && image->texture < IMAGE_NAMES) {
+			e->image_at[image->texture] = (uint16_t)(image - e->images + 1);
+		}
+		if (texture < IMAGE_NAMES) {
+			e->image_at[texture] = 0;
+		}
 	}
 }
 
@@ -3828,6 +3845,7 @@ my_texImageIOSurface(id self, SEL selector, IOSurfaceRef surface, unsigned long 
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
 	if (target != GL_TEXTURE_2D || texture == 0 || (image = image_new(e, (GLuint)texture, surface)) == NULL) {
 		say("redwood-gl: -texImageIOSurface: target %#lx, texture %d: not done\n", target, texture);
+		eagl_leave(e, 0x970);
 		return NO;
 	}
 	image->to = (GLenum)target;
@@ -3881,6 +3899,7 @@ my_attachImage(id self, SEL selector, unsigned long target, IOSurfaceRef surface
 	    (image = image_new(e, (GLuint)texture, surface)) == NULL) {
 		say("redwood-gl: -attachImage: target %#lx, texture %d, an IOSurface of '%.4s': not done\n", target, texture,
 		    (const char *)&(uint32_t){ __builtin_bswap32(pixels) });
+		eagl_leave(e, 0x970);
 		return NO;
 	}
 	image->target = true;
