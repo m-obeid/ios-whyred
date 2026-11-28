@@ -201,9 +201,11 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--bind", default="127.0.0.1", help="address to listen on, e.g. the Tailscale IP")
     ap.add_argument("--camera", default="/dev/video0")
+    ap.add_argument("--no-camera", action="store_true", help="touch pad, buttons and log only, the webcam stays off")
     a = ap.parse_args()
     cam["dev"] = a.camera
-    threading.Thread(target=cam_thread, daemon=True).start()
+    if not a.no_camera:
+        threading.Thread(target=cam_thread, daemon=True).start()
     srv = http.server.ThreadingHTTPServer((a.bind, a.port), Handler)
     srv.daemon_threads = True
     print("remote: http://%s:%d" % (a.bind, a.port), flush=True)
