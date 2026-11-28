@@ -1163,7 +1163,7 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   (82,189,251), row 4 solid yellow in every frame. Pink is grey with low green, red equal to blue: dimmed
   switcher card (207,188,207), around Safari's page (232,185,232). The user saw the pink before 2026-11-28.
 - CI 46181194795 (glwatch: a frame written draw by draw, trigger /var/mobile/glwatch "X Y") downloaded to
-  whyred/out/topaz-gl-46181194795, NOT installed yet (waits for the user).
+  whyred/out/topaz-gl-46181194795 (installed later, see below).
 - Webcam off since 2026-11-28 at the user's request: whyred-remote runs remote.py --no-camera. foldertest.sh and
   shot.sh need the webcam, use glsnap.
 - User report: no custom wallpaper. PhotosPosterProvider aborted 6 times at 11:41-11:42 phone time:
@@ -1177,8 +1177,14 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   PosterBoard aborted 11:45 while filling the gallery: -[PRPosterTitleStyleConfiguration
   vibrancyConfigurationWithExtensionBundleURL:] "extensionBundleURL != nil". The gallery cache still lists
   AegirPoster (6 entries, 6 static descriptors), whose appex we moved to /var/root/disabled-plugins. Likely
-  cause (the report does not name the extension): no bundle, so nil. Idea, not done: move Aegir's folder in the
-  poster store and the gallery cache aside (backup first, ask the user).
+  cause (the report does not name the extension): no bundle, so nil.
+  Tried with the user's OK: Aegir's folder and the gallery cache moved to /var/root/poster-backup-20261128
+  (39 files). DID NOT HELP: at its next start PosterBoard made the folder again, with the same 6 static
+  descriptors (Moon-Detail, Earth-Detail, Orrery, Moon-Full, Earth-Full, Top-Row), and the same 17804 byte
+  cache, with no appex on disk. So the list comes from elsewhere (guess: built into PosterBoard's frameworks,
+  whose Assets.car names AegirPoster). Next idea: in whyred_ui, hook
+  vibrancyConfigurationWithExtensionBundleURL: in PosterBoard to survive nil.
+- CI 46181194795 (glwatch) installed 2026-11-28 11:50 phone time, UI restarted, no crash.
 - Also seen, not looked into: MobileSlideShow SIGBUS 11:42 (jump to OBJC_CLASS_$_NSPersistentStoreCoordinator
   from -[NSManagedObjectContext _setPersistentStoreCoordinator:]), mediaserverd aborts 11:14, 11:30, 11:39
   (unrecognized selector in VideoToolbox FigGetAlignmentForIOSurfaceOutputToDisplayService, video playback).
