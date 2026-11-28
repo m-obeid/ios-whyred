@@ -25,11 +25,20 @@ main(int argc, char **argv)
 	CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
 	CGContextRef context = CGBitmapContextCreate(pixels, W, H, 8, W * 4, space, kCGImageAlphaPremultipliedLast);
 	CGImageRef image = CGBitmapContextCreateImage(context);
-	CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
-	const char *types[] = { "org.khronos.ktx", "public.astc", "org.khronos.astc", NULL };
+	const char *types[] = { "org.khronos.astc", "public.astc", "org.khronos.ktx", NULL };
+	CFArrayRef all = CGImageDestinationCopyTypeIdentifiers();
+
+	for (CFIndex i = 0; all != NULL && i < CFArrayGetCount(all); i++) {
+		char name[128];
+
+		if (CFStringGetCString(CFArrayGetValueAtIndex(all, i), name, sizeof(name), kCFStringEncodingUTF8)) {
+			printf("ImageIO writes: %s\n", name);
+		}
+	}
 
 	for (int t = 0; types[t] != NULL; t++) {
 		CFStringRef type = CFStringCreateWithCString(NULL, types[t], kCFStringEncodingUTF8);
+		CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
 		CGImageDestinationRef destination = CGImageDestinationCreateWithData(data, type, 1, NULL);
 
 		CFRelease(type);
@@ -37,18 +46,27 @@ main(int argc, char **argv)
 			printf("type %s: no destination\n", types[t]);
 			continue;
 		}
-		CGImageDestinationAddImage(destination, image, NULL);
+		/* ask for ASTC 4x4 blocks, as SpringBoard's snapshots have them */
+		CFStringRef keys[] = { CFSTR("kCGImagePropertyASTCBlockSize"), CFSTR("kCGImageDestinationLossyCompressionQuality") };
+		int block = 0x44;
+		float quality = 0.5f;
+		CFTypeRef values[] = { CFNumberCreate(NULL, kCFNumberIntType, &block), CFNumberCreate(NULL, kCFNumberFloatType, &quality) };
+		CFDictionaryRef options = CFDictionaryCreate(NULL, (const void **)keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
+		    &kCFTypeDictionaryValueCallBacks);
+		CGImageDestinationAddImage(destination, image, options);
 		bool ok = CGImageDestinationFinalize(destination);
 		CFRelease(destination);
 		printf("type %s: finalize %d, %ld bytes\n", types[t], ok, (long)CFDataGetLength(data));
 		if (!ok || CFDataGetLength(data) == 0) {
 			continue;
 		}
-		FILE *file = fopen(out, "w");
+		char path[256];
+		snprintf(path, sizeof(path), "%s.%d", out, t);
+		FILE *file = fopen(path, "w");
 		if (file != NULL) {
 			fwrite(CFDataGetBytePtr(data), 1, (size_t)CFDataGetLength(data), file);
 			fclose(file);
-			printf("written to %s\n", out);
+			printf("written to %s\n", path);
 		}
 		CGImageSourceRef source = CGImageSourceCreateWithData(data, NULL);
 		CGImageRef back = source != NULL ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
@@ -65,7 +83,6 @@ main(int argc, char **argv)
 		if (source != NULL) {
 			CFRelease(source);
 		}
-		break;
 	}
 	return 0;
 }
