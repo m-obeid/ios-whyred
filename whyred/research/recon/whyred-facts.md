@@ -1211,6 +1211,13 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - FIXED, seen by the user 2026-11-28: commit dff0424, CI 46185741384 (whyred/out/topaz-gl-46185741384), installed
   (backup /topaz/lib/libtopaz-gl.dylib.prebox). The user: "it worked!" (asked about: folder 2 at rest and while
   swiping, wiggle mode, minus buttons, App Library; the answer did not go through them one by one).
+- App Library platters (user unsure if too dark), glwatch 2026-11-28 (scratchpad watch-applib, snap-applib):
+  normal state platter (96,118,121) over background about (75,142,149), darker and greyer. Drawn by our vcm
+  program (function 45). GPU result matches the formula for the logged matrix within a few levels. The formula
+  (matrix over unpremultiplied behind, rgb times the new alpha, mix by coverage) is the one CA's software renderer
+  has, and ios-sailfish uses it too. It leaves the screen's alpha at about 110 of 255 there. Composited over what
+  is behind instead, the platter would come out about (121,177,182), lighter than the background. Which one Apple's
+  Metal renderer does is not known. The same program draws the lock screen clock and Control Center circles.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
