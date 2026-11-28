@@ -1118,7 +1118,7 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   (sailfish 3a5a5d1, 6b6d505), reused texture names start unswizzled (4e90e59), texture barrier for draws that
   sample their own target (0f21904; pass-start snapshots were reverted in cd74654: stale labels, cyan blocks).
 - User check 2026-11-28: folders unchanged with the resource table alone.
-- Texture barrier (commit after c15d8fa, userland CI 46171896222, whyred/out/topaz-gl-46171896222): eagl
+- Texture barrier (commit 2351223, userland CI 46171896222, whyred/out/topaz-gl-46171896222): eagl
   feedback_barrier() calls glTextureBarrierNV (freedreno: a flush) before a draw whose program samples the
   current colour target (same name, or another texture of the same IOSurface). Idea from ios-sailfish 0f21904.
   glbarrier=0 turns it off. First 200 frames after install: 115 barriers (programs 22, 34, 38 sampling their
