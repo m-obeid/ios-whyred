@@ -1170,6 +1170,15 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   PUWallpaperPosterEditorController -> PISegmentationLoader -> NUFactory -> -[NUDevice_iOS initWithName:], which
   calls MTLCreateSystemDefaultDevice and asserts "Failed to obtain default Metal device" on nil (disassembled).
   This port has no Metal device. Gradient, Collections and Emoji poster extensions run.
+- User: colour and gradient wallpapers work for the home screen only. Observed: the poster store
+  (/var/mobile/Library/Application Support/PRBPosterExtensionDataStore/59) holds one configuration,
+  CollectionsPoster 34B13DA3 (WWDC 2022). The home screen choice is a supplement of it
+  (homescreenConfiguration.plist, supplement 24), a new lock screen needs a new configuration from the gallery.
+  PosterBoard aborted 11:45 while filling the gallery: -[PRPosterTitleStyleConfiguration
+  vibrancyConfigurationWithExtensionBundleURL:] "extensionBundleURL != nil". The gallery cache still lists
+  AegirPoster (6 entries, 6 static descriptors), whose appex we moved to /var/root/disabled-plugins. Likely
+  cause (the report does not name the extension): no bundle, so nil. Idea, not done: move Aegir's folder in the
+  poster store and the gallery cache aside (backup first, ask the user).
 - Also seen, not looked into: MobileSlideShow SIGBUS 11:42 (jump to OBJC_CLASS_$_NSPersistentStoreCoordinator
   from -[NSManagedObjectContext _setPersistentStoreCoordinator:]), mediaserverd aborts 11:14, 11:30, 11:39
   (unrecognized selector in VideoToolbox FigGetAlignmentForIOSurfaceOutputToDisplayService, video playback).
