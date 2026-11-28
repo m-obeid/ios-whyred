@@ -1185,6 +1185,79 @@ snap_frame(struct eagl *e, struct image *image)
 	    image->invert ? " (drawn inverted)" : "");
 }
 
+/*
+ * glsnap=1: when /var/mobile/gltargets appears, for 15 s every surface drawn into is written at the end of the frame
+ * to /var/mobile/gltarget-SURFACE-N.rgba (every 2nd pixel of every 2nd row, bottom row first), at most 60 files.
+ * (To see what app snapshots look like before SpringBoard compresses them.)
+ */
+static uint64_t targets_until;
+static unsigned targets_written;
+
+static void
+targets_frame(struct eagl *e)
+{
+	uint64_t now = now_us();
+
+	if (!snaps_on) {
+		return;
+	}
+	if (targets_until == 0 || now > targets_until) {
+		if (access("/var/mobile/gltargets", F_OK) != 0) {
+			targets_until = 0;
+			return;
+		}
+		unlink("/var/mobile/gltargets");
+		targets_until = now + 15000000;
+		targets_written = 0;
+		say("redwood-gl: targets kept for 15 s\n");
+	}
+	for (unsigned i = 0; i < e->image_count && targets_written < 60; i++) {
+		struct image *image = &e->images[i];
+		GLsizei width = image->width / 2, height = image->height / 2;
+		uint8_t *all, *half;
+		char name[96];
+		FILE *file;
+
+		if (!image->target || !image->drawn || width <= 0 || height <= 0) {
+			continue;
+		}
+		if ((all = malloc((size_t)image->width * (size_t)image->height * 4)) == NULL) {
+			continue;
+		}
+		if ((half = malloc((size_t)width * (size_t)height * 4)) == NULL) {
+			free(all);
+			continue;
+		}
+		if (e->reader == 0) {
+			glGenFramebuffers(1, &e->reader);
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, e->reader);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image->texture, 0);
+		glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		glReadPixels(0, 0, image->width, image->height, GL_RGBA, GL_UNSIGNED_BYTE, all);
+		glBindFramebuffer(GL_FRAMEBUFFER, e->framebuffer);
+		for (GLsizei y = 0; y < height; y++) {
+			for (GLsizei x = 0; x < width; x++) {
+				memcpy(half + 4 * ((size_t)y * (size_t)width + (size_t)x),
+				    all + 4 * ((size_t)y * 2 * (size_t)image->width + (size_t)x * 2), 4);
+			}
+		}
+		snprintf(name, sizeof(name), "/var/mobile/gltarget-%u-%u-%dx%d.rgba", IOSurfaceGetID(image->surface),
+		    targets_written, width, height);
+		if ((file = fopen(name, "w")) != NULL) {
+			fwrite(half, 4, (size_t)width * (size_t)height, file);
+			fclose(file);
+			targets_written++;
+		}
+		say("redwood-gl: target kept: surface %u ('%.4s' %d x %d)%s%s, frame %u, context %p\n", IOSurfaceGetID(image->surface),
+		    (const char *)&(uint32_t){ __builtin_bswap32(IOSurfaceGetPixelFormat(image->surface)) }, image->width,
+		    image->height, image->invert ? ", drawn inverted" : "", image->shared ? ", its memory" : "", e->frames + 1,
+		    (void *)e);
+		free(half);
+		free(all);
+	}
+}
+
 static void
 frame_end(struct eagl *e, bool finished)
 {
@@ -1194,6 +1267,7 @@ frame_end(struct eagl *e, bool finished)
 
 	clear_now(e);
 	before = now_us();
+	targets_frame(e);
 	for (unsigned i = 0; i < e->image_count; i++) {
 		if (snaps_on && e->images[i].target && e->images[i].drawn && e->images[i].width == 1080 &&
 		    e->images[i].height == 2160) {
@@ -4217,6 +4291,7 @@ my_initWithAPI(id self, SEL selector, unsigned long api, id properties)
 	e->table[0] = e;
 	eagl_fill_table(e->table);
 	contexts[place] = e;
+	say("redwood-gl: context %p (number %u): ", (void *)e, place);
 	say("redwood-gl: an OpenGL ES %lu context for CoreAnimation, by %s: %s; %s; shaders %s\n", api, redwood_gl_library(),
 	    (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER),
 	    (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
