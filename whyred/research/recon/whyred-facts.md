@@ -1159,6 +1159,20 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   group.com.apple.FileProvider.LocalStorage exists without a "File Provider Storage" directory (the Photos
   provider's group has one), no /var/mobile/Library/Application Support/FileProvider, no crash report. Cause
   not known. / has 801 MiB free of 16 GiB.
+- glsnap frames 2026-11-28 (top row first, no flip needed): page 2 has two Utilities folders, row 1 light blue
+  (82,189,251), row 4 solid yellow in every frame. Pink is grey with low green, red equal to blue: dimmed
+  switcher card (207,188,207), around Safari's page (232,185,232). The user saw the pink before 2026-11-28.
+- CI 46181194795 (glwatch: a frame written draw by draw, trigger /var/mobile/glwatch "X Y") downloaded to
+  whyred/out/topaz-gl-46181194795, NOT installed yet (waits for the user).
+- Webcam off since 2026-11-28 at the user's request: whyred-remote runs remote.py --no-camera. foldertest.sh and
+  shot.sh need the webcam, use glsnap.
+- User report: no custom wallpaper. PhotosPosterProvider aborted 6 times at 11:41-11:42 phone time:
+  PUWallpaperPosterEditorController -> PISegmentationLoader -> NUFactory -> -[NUDevice_iOS initWithName:], which
+  calls MTLCreateSystemDefaultDevice and asserts "Failed to obtain default Metal device" on nil (disassembled).
+  This port has no Metal device. Gradient, Collections and Emoji poster extensions run.
+- Also seen, not looked into: MobileSlideShow SIGBUS 11:42 (jump to OBJC_CLASS_$_NSPersistentStoreCoordinator
+  from -[NSManagedObjectContext _setPersistentStoreCoordinator:]), mediaserverd aborts 11:14, 11:30, 11:39
+  (unrecognized selector in VideoToolbox FigGetAlignmentForIOSurfaceOutputToDisplayService, video playback).
 
 ## Not yet known
 
