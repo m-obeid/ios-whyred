@@ -1,0 +1,118 @@
+diff --git a/iokit/Kernel/arm/RedwoodGPU.cpp b/iokit/Kernel/arm/RedwoodGPU.cpp
+index d899d32..f9d27c6 100644
+--- a/iokit/Kernel/arm/RedwoodGPU.cpp
++++ b/iokit/Kernel/arm/RedwoodGPU.cpp
+@@ -74,6 +74,10 @@ void redwood_gpu_stop(void);
+ 
+ void RedwoodGPUStart(void);
+ void RedwoodGPUStop(void);
++void sweet_dcache_flush(vm_offset_t addr, unsigned length);     /* osfmk/arm/caches.c: clean + invalidate */
++boolean_t pmap_is_modified(ppnum_t pn);
++void pmap_clear_modify(ppnum_t pn);
++boolean_t pmap_valid_page(ppnum_t pn);
+ }
+ 
+ /* Linux's include/uapi/drm/msm_drm.h and drm.h: the requests' numbers and structures. */
+@@ -169,6 +173,7 @@ struct redwood_show {
+ #define MSM_INFO_SET_NAME       2
+ #define MSM_INFO_GET_FLAGS      5
+ #define MSM_BO_GPU_READONLY     0x00000002
++#define MSM_PREP_READ           0x01
+ #define MSM_PREP_NOSYNC         0x04
+ #define MSM_SUBMIT_CMD_BUF      1
+ #define MSM_SUBMIT_FENCE_FD_OUT 0x20000000
+@@ -329,12 +334,12 @@ RedwoodGPUStart(void)
+ 	/* topaz: buffers are ordinary cached memory by default (gpu_cached=0 asks for write-combined,
+ 	 * which IOBMD makes contiguous, from the lower DDR bank the kernel cannot map back) */
+ 	/*
+-	 * whyred: translated too, buffers come from the pool by default (boot-arg gpu_pool=0: kernel
+-	 * memory, cached). Pool addresses below 4 GiB are the GPU's 1:1 there, so nothing is entered in
+-	 * the page table, and the pool is write-combined: no buffer leaves the cache at a submission
+-	 * (cached ones cost 7 MB and about 3 ms each).
++	 * whyred: translated, buffers are ordinary cached kernel memory by default, as on Linux and
++	 * ios-sailfish: pages from anywhere in RAM, entered in the GPU's page table, nothing carved out.
++	 * A submission pushes out of the cache only the pages the program wrote since the last one
++	 * (pushWritten). Boot-arg gpu_pool=1: from the pool (1042, write-combined).
+ 	 */
+-	uint32_t pool = 1;
++	uint32_t pool = 0;
+ 	(void)PE_parse_boot_argn("gpu_pool", &pool, sizeof(pool));
+ 	gGPUPool = redwood_gpu_identity() || pool != 0;
+ 	cached = gGPUPool ? 0 : 1;                      /* pool memory is write-combined already */
+@@ -692,6 +697,34 @@ RedwoodGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint
+ 	return b;
+ }
+ 
++/*
++ * whyred: a cached buffer's pages the CPU wrote since the last call, out of the cache. The pmap's modified
++ * bit says which: clearing it write-protects every mapping of the page, and the next write faults and sets
++ * it again. Cleared before the push, so a write racing with it is caught the next time. all: every page
++ * (just made, or the kernel wrote through its own mapping). Returns the bytes pushed.
++ */
++static uint64_t
++pushWritten(IOMemoryDescriptor * memory, uint8_t * kernel, uint64_t size, bool all)
++{
++	uint64_t pushed = 0;
++
++	for (uint64_t off = 0; off < size; off += PAGE_SIZE) {
++		addr64_t phys = memory->getPhysicalSegment(off, NULL, kIOMemoryMapperNone);
++		ppnum_t pn = (ppnum_t) (phys >> PAGE_SHIFT);
++		bool managed = phys != 0 && pmap_valid_page(pn);
++
++		if (managed && (all || pmap_is_modified(pn))) {
++			pmap_clear_modify(pn);
++		} else if (managed) {
++			continue;
++		}
++		sweet_dcache_flush((vm_offset_t) (kernel + off), PAGE_SIZE);    /* (size: whole pages) */
++		pushed += PAGE_SIZE;
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++	return pushed;
++}
++
+ /* With the lock held. */
+ void
+ RedwoodGPUUserClient::dropKept(struct gpu_kept * k)
+@@ -792,6 +825,9 @@ RedwoodGPUUserClient::gemNew(struct msm_gem_new * request)
+ 			IOLockUnlock(gGPULock);
+ 			if (gGPUKeep == 2) {
+ 				bzero(b->kernel, (size_t) b->size);
++				if (gGPUCached) {
++					(void) pushWritten(b->memory, b->kernel, b->size, true);
++				}
+ 			}
+ 			return kIOReturnSuccess;
+ 		}
+@@ -852,7 +888,7 @@ RedwoodGPUUserClient::gemNew(struct msm_gem_new * request)
+ 		return kIOReturnNoMemory;
+ 	}
+ 	if (gGPUCached) {
+-		redwood_gpu_to_memory(memory->getBytesNoCopy(), size);
++		(void) pushWritten(memory, (uint8_t *) memory->getBytesNoCopy(), size, true);   /* the zeroes */
+ 	}
+ 
+ 	IOLockLock(gGPULock);
+@@ -1075,6 +1111,9 @@ RedwoodGPUUserClient::submit(struct msm_gem_submit * request)
+ 			b->pushed = began;
+ 		} else if (!b->seen || !gGPUCached) {
+ 			continue;
++		} else {
++			gGPUStat.flushed += pushWritten(b->memory, b->kernel, b->size, false);
++			continue;
+ 		}
+ 		redwood_gpu_to_memory(b->kernel, b->size);
+ 		gGPUStat.flushed += b->size;
+@@ -1288,6 +1327,12 @@ RedwoodGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
+ 			if (patience == 0 && !(r.cpuPrep.op & MSM_PREP_NOSYNC)) {
+ 				waitOver(&r.cpuPrep.timeout, redwood_gpu_last());
+ 			}
++		} else if (gGPUCached && (r.cpuPrep.op & MSM_PREP_READ)) {
++			/* whyred: the GPU wrote the buffer: drop lines the CPU holds of it (read before, or fetched ahead) */
++			struct gpu_buffer * b = buffer(r.cpuPrep.handle);
++			if (b != NULL && b->surface == NULL && b->kernel != NULL) {
++				redwood_gpu_to_memory(b->kernel, b->size);
++			}
+ 		}
+ 		IOLockUnlock(gGPULock);
+ 		slowWait("cpu-prep", waitBegan);
