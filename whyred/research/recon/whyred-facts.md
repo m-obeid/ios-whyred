@@ -1224,6 +1224,13 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   Shown, not guessed. Change: vibrant_fragment and group_over_fragment composite s over what is behind
   (s + behind * (1 - s.a)), keeping the screen opaque, boot-arg glvcm=mix for the old formula. Expected at rest:
   lighter platters. Also changes the lock screen clock and Control Center circles: check them.
+  Installed 2026-11-28 (CI 46187199490, backup /topaz/lib/libtopaz-gl.dylib.prevcm). User: "now it looks right"
+  (App Library at rest and the pull to search). Clock and Control Center not reported on separately.
+- Speed (user: "not even 30 Hz"), b1041.log after the folder fix: App Library frames of about 180 draws took
+  125 to 193 ms, home screen frames of 12 draws about 20 ms, GPU wait only 4 to 5 ms a frame, about 35 ms a frame
+  of CPU time inside draw calls. Earlier builds (1042): about 7.5 ms of GL work a frame. Suspect: the full
+  flushes before every target reading draw (fetch emulation, feedback barrier) with GMEM tiling. Not measured
+  apart yet: rounds planned with the default, glbarrier=0, FD_MESA_DEBUG=sysmem.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
