@@ -1289,6 +1289,23 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   in the render server (not our code), a frame under the watch's 20 draw threshold, or timing.
   Next: log every attachImage target (not only the first 24) with time and process of the surface, and watch
   frames of any size while leaving an app.
+- 2026-11-29, alone (user resting, gave a go for touches, restarts, small changes): gltargets (CI 46199654499 /
+  46199979848, /var/mobile/gltargets, every drawn surface for 15 s) while swiping home from Settings: besides the
+  screen buffers 4 and 2188, surfaces 3261, 3262, 3268 (1080x2160 BGRA, drawn inverted) are the Settings snapshot,
+  CORRECT (242,242,247; one dark mode copy). The saved JPEGs in SplashBoard/Snapshots/com.apple.Preferences
+  (1080x2160 and downscaled 756x1512) are correct too. So the pink comes later: the 810x1620 ASTC card that CA in
+  backboardd uploads is one flat void extent (179,77,179), not a scaled picture. SpringBoard logs (ImageIO)
+  "decodeRGBXFromTwiddled:1464: at_encoder_decompress_texels returned: -3" 13 times: Apple's libate misbehaves
+  here. No hardware scaler exists (ScalerCSCDriver not found 39 times). Test tool astctest (ImageIO ASTC round trip
+  on the phone) building.
+- Files, 2026-11-29: entcheck (userland/tools, CI) shows the kernel answers XML and DER entitlements right
+  (containermanagerd has com.apple.usermanagerd.persona.fetch, fileproviderd has it in its signature).
+  usermanagerd's own log /var/logs/usermanagerd.log.0: persona manifest loads, personas 99 199 1000 200 0 100
+  allocated, but "Failed to get next session ... CurrentsessionID:-1" and "FAILED to Set Foreground ID +
+  multiuser in commpage". fetchPersona entitlement failures are SpringBoard and others that really lack the
+  key; fileproviderd never appears there. Its "Persona List failed ... Code=2" comes from
+  personaAttributesForPersonaType: / personaAttributesForPersonaUniqueString: (fetchPersonaSynchronous).
+  fileproviderd then lists 8 extensions and makes no domain for any. Cause still not shown.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
