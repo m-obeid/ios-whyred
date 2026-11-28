@@ -115,6 +115,9 @@ typedef GLDEBUGPROC GLDEBUGPROCKHR;
 #define GL_FRAGMENT_SHADER              0x8b30
 #define GL_TEXTURE                      0x1702
 #define GL_ACTIVE_UNIFORMS              0x8b86
+#define GL_CURRENT_PROGRAM              0x8b8d
+#define FETCH_UNIT                      15
+#define FETCH_PROGRAMS                  4096
 #define GL_SAMPLER_2D                   0x8b5e
 #define GL_READ_FRAMEBUFFER             0x8ca8
 #define GL_DRAW_FRAMEBUFFER             0x8ca9
@@ -306,7 +309,9 @@ struct eagl {
 	unsigned calls, draws, triangles, uploads, clears, last_draws;
 	uint64_t upload_bytes, began, attaching, flushing;
 	/* everything so far */
-	unsigned frames, shaders, programs, errors, shared, refused, barriers;
+	unsigned frames, shaders, programs, errors, shared, refused, barriers, fetches;
+	GLuint fetch_sampler;
+	uint8_t fetch_programs[FETCH_PROGRAMS];         /* 1: the program reads its target by fetch_prepare() */
 	uint64_t all_calls, all_draws, all_triangles, readback_us, wait_us, attach_us, flush_us, frame_us;
 	uint64_t gl_us, gl_t0, frames_on_p, frames_on_e;     /* topaz: time inside GL calls; the core the frame ended on */
 	unsigned most_calls, most_triangles;
@@ -369,6 +374,8 @@ static int sync_frames = 1;             /* boot-arg glsync=0 (a test): a frame's
  * CoreAnimation, to see the difference.
  */
 static int fetch_offered = 1;
+static int fetch_emulated = -1;         /* 1: the library has no such extension, see fetch_prepare(); -1: not asked yet */
+static int fetch_emulation = 1;         /* boot-arg glfetchemu=0: not made up for */
 
 #define GL_SCISSOR_TEST                 0x0c11
 #define GL_SCISSOR_BOX                  0x0c10
@@ -502,10 +509,10 @@ summary(struct eagl *e)
 	say("redwood-gl: after %u frames: %llu calls, %llu draws and %llu triangles a frame on average; the most in one: "
 	    "%u calls, %u triangles; %llu us a frame, of which %llu handing the commands on, %llu waiting for the picture "
 	    "to be drawn and %llu copying it out, and before each %llu making textures of IOSurfaces; %u IOSurfaces were "
-	    "the textures' memory, %u had to be copied; %u barriers; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
+	    "the textures' memory, %u had to be copied; %u barriers, %u target reads; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
 	    e->frames, e->all_calls / frames, e->all_draws / frames, e->all_triangles / frames, e->most_calls,
 	    e->most_triangles, e->frame_us / frames, e->flush_us / frames, e->wait_us / frames, e->readback_us / frames,
-	    e->attach_us / frames, e->shared, e->refused, e->barriers, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
+	    e->attach_us / frames, e->shared, e->refused, e->barriers, e->fetches, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
 	{
 		/* topaz profile: inside GL calls (Mesa) vs. the rest of the frame (CoreAnimation), cores, top entries */
 		unsigned top[5] = { 0, 0, 0, 0, 0 };
@@ -2032,11 +2039,111 @@ clear_now(struct eagl *e)
 }
 
 /* One of our programs, made: CoreAnimation's own vertex arrays go in at the places it has them. */
+/*
+ * whyred (Adreno 509): Mesa's freedreno offers EXT_shader_framebuffer_fetch on a6xx only. Without it none of
+ * the vibrant programs here link and CoreAnimation leaves out layers with blend modes. Made up for: the shader
+ * reads its target as a texture on unit 15, texelFetch at gl_FragCoord, after a texture barrier. A draw sees
+ * the picture as it was before the draw, so triangles of one draw must not overlap (CoreAnimation's quads).
+ */
+static bool
+fetch_is_emulated(void)
+{
+	if (fetch_emulated < 0) {
+		const char *list = (const char *)glGetString(GL_EXTENSIONS);
+
+		fetch_emulated = fetch_emulation && list != NULL && strstr(list, "GL_EXT_shader_framebuffer_fetch") == NULL;
+		say("redwood-gl: framebuffer fetch: %s\n", fetch_emulated ? "made up for with a texture read" : "left to the library");
+	}
+	return fetch_emulated == 1;
+}
+
+/* After a link: does the program read its target that way? Its sampler is set once. */
+static void
+fetch_linked(struct eagl *e, GLuint program)
+{
+	GLint at = fetch_is_emulated() ? glGetUniformLocation(program, "redwood_behind") : -1;
+
+	if (program < FETCH_PROGRAMS) {
+		e->fetch_programs[program] = at >= 0;
+	}
+	if (at >= 0) {
+		GLint using = 0;
+
+		glGetIntegerv(GL_CURRENT_PROGRAM, &using);
+		glUseProgram(program);
+		glUniform1i(at, FETCH_UNIT);
+		glUseProgram((GLuint)using);
+	}
+}
+
+/* Before a draw into `target` with the program in use. */
+static void
+fetch_prepare(struct eagl *e, GLuint target)
+{
+	GLint program = 0;
+
+	if (fetch_emulated != 1) {
+		return;
+	}
+	glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+	if (program <= 0 || program >= FETCH_PROGRAMS || !e->fetch_programs[program]) {
+		return;
+	}
+	if (e->fetch_sampler == 0) {
+		/* (the target's own filter may want mipmaps it has not got: such a texture reads as nothing) */
+		glGenSamplers(1, &e->fetch_sampler);
+		glSamplerParameteri(e->fetch_sampler, 0x2801 /* GL_TEXTURE_MIN_FILTER */, GL_NEAREST);
+		glSamplerParameteri(e->fetch_sampler, 0x2800 /* GL_TEXTURE_MAG_FILTER */, GL_NEAREST);
+		glBindSampler(FETCH_UNIT, e->fetch_sampler);
+	}
+	if (target == 0) {
+		static unsigned told;
+		if (told++ < 4) {
+			say("redwood-gl: program %d reads its target, which is no texture (framebuffer %u)\n", program, e->framebuffer);
+		}
+	}
+	glActiveTexture(GL_TEXTURE0 + FETCH_UNIT);
+	glBindTexture(GL_TEXTURE_2D, target);
+	glActiveTexture(GL_TEXTURE0 + e->unit);
+	redwood_gl_texture_barrier();
+	e->fetches++;
+}
+
+/* One of our fragment shaders that declares "inout result", as it is or with the read made up for (to be freed). */
+static char *
+fetch_rewritten(const char *fragment)
+{
+	static const char *const change[3][2] = {
+		{ "#extension GL_EXT_shader_framebuffer_fetch : require\n", "" },
+		{ "layout(location = 0) inout highp vec4 result;\n",
+		  "uniform highp sampler2D redwood_behind;\nlayout(location = 0) out highp vec4 result;\n" },
+		{ "void main() {\n", "void main() {\n  result = texelFetch(redwood_behind, ivec2(gl_FragCoord.xy), 0);\n" },
+	};
+	char *text = strdup(fragment);
+
+	if (text == NULL || strstr(fragment, change[0][0]) == NULL || !fetch_is_emulated()) {
+		return text;
+	}
+	for (unsigned i = 0; i < 3; i++) {
+		char *at = strstr(text, change[i][0]), *next;
+		size_t size = strlen(text) + strlen(change[i][1]) + 1;
+
+		if (at == NULL || (next = malloc(size)) == NULL) {
+			continue;
+		}
+		snprintf(next, size, "%.*s%s%s", (int)(at - text), text, change[i][1], at + strlen(change[i][0]));
+		free(text);
+		text = next;
+	}
+	return text;
+}
+
 static GLuint
-plain_program(const char *fragment, const char *what)
+plain_program(struct eagl *e, const char *fragment, const char *what)
 {
 	GLuint program = glCreateProgram(), shader;
 	const GLchar *text;
+	char *rewritten, said[512] = "";
 	GLint good = 0;
 
 	shader = glCreateShader(GL_VERTEX_SHADER);
@@ -2045,16 +2152,23 @@ plain_program(const char *fragment, const char *what)
 	glCompileShader(shader);
 	glAttachShader(program, shader);
 	shader = glCreateShader(GL_FRAGMENT_SHADER);
-	text = fragment;
+	rewritten = fetch_rewritten(fragment);
+	text = rewritten != NULL ? rewritten : fragment;
 	glShaderSource(shader, 1, &text, NULL);
+	free(rewritten);
 	glCompileShader(shader);
+	glGetShaderInfoLog(shader, sizeof(said), NULL, said);
 	glAttachShader(program, shader);
 	glBindAttribLocation(program, 0, "vertex_position");
 	glBindAttribLocation(program, 1, "vertex_color");
 	glBindAttribLocation(program, 2, "vertex_texcoord0");
 	glLinkProgram(program);
 	glGetProgramiv(program, GL_LINK_STATUS, &good);
-	say("redwood-gl: a program of ours for the draws CoreAnimation makes with none (%s): %s\n", what, good ? "made" : "NOT MADE");
+	if (good) {
+		fetch_linked(e, program);
+	}
+	say("redwood-gl: a program of ours for the draws CoreAnimation makes with none (%s): %s %s\n", what,
+	    good ? "made" : "NOT MADE", good ? "" : said);
 	return program;
 }
 
@@ -2432,9 +2546,9 @@ group_programs(struct eagl *e)
 	if (e->group_cover != 0 || e->group_failed) {
 		return !e->group_failed;
 	}
-	e->group_cover = plain_program(group_cover_fragment, "a vibrant layer's coverage, in a group");
-	e->group_over = plain_program(group_over_fragment, "a group's vibrant layer over what is behind it");
-	e->group_flat = plain_program(group_flat_fragment, "a group's vibrant layer as it would have been");
+	e->group_cover = plain_program(e, group_cover_fragment, "a vibrant layer's coverage, in a group");
+	e->group_over = plain_program(e, group_over_fragment, "a group's vibrant layer over what is behind it");
+	e->group_flat = plain_program(e, group_flat_fragment, "a group's vibrant layer as it would have been");
 	glGetProgramiv(e->group_cover, GL_LINK_STATUS, &good);
 	glGetProgramiv(e->group_over, GL_LINK_STATUS, &good2);
 	glGetProgramiv(e->group_flat, GL_LINK_STATUS, &good3);
@@ -2506,6 +2620,7 @@ group_flatten(struct eagl *e, GLuint texture, struct group_texture *g)
 		glDisableVertexAttribArray(2);
 		glEnableVertexAttribArray(0);
 		glVertexAttribPointer(0, 2, GL_FLOAT, 0, 0, corners);
+		fetch_prepare(e, texture);
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 		glVertexAttribPointer(0, e->arrays[0].size, e->arrays[0].type, 0, e->arrays[0].stride, e->arrays[0].pointer);
 		for (GLuint i = 0; i < 3; i++) {
@@ -2744,13 +2859,13 @@ plain_draw_begin(struct eagl *e, GLint enabled[4])
 		if (vibrant && e->vibrant == 0) {
 			GLint good = 0;
 
-			e->vibrant = plain_program(vibrant_fragment, "a colour matrix over what is behind");
+			e->vibrant = plain_program(e, vibrant_fragment, "a colour matrix over what is behind");
 			glGetProgramiv(e->vibrant, GL_LINK_STATUS, &good);
 			e->no_vibrant = !good;                  /* (a library without the extension: Mesa's software one) */
 			e->vibrant_matrix = glGetUniformLocation(e->vibrant, "vertex_matrix");
 			e->vibrant_colours = glGetUniformLocation(e->vibrant, "colours");
 		} else if (!vibrant && e->masking == 0) {
-			e->masking = plain_program(masking_fragment, "a colour matrix over premultiplied pixels");
+			e->masking = plain_program(e, masking_fragment, "a colour matrix over premultiplied pixels");
 			e->masking_matrix = glGetUniformLocation(e->masking, "vertex_matrix");
 			e->masking_colours = glGetUniformLocation(e->masking, "colours");
 		}
@@ -2785,7 +2900,7 @@ plain_draw_begin(struct eagl *e, GLint enabled[4])
 	}
 	if (e->bound[0] != 0 && plain_draws != 3 && function == FUNCTION_DOWNSAMPLE_8 && function_given[function] == 8) {
 		if (e->box == 0) {
-			e->box = plain_program(box_fragment, "eight times smaller, sixteen samples");
+			e->box = plain_program(e, box_fragment, "eight times smaller, sixteen samples");
 			e->box_matrix = glGetUniformLocation(e->box, "vertex_matrix");
 			e->box_places = glGetUniformLocation(e->box, "places");
 		}
@@ -2808,7 +2923,7 @@ plain_draw_begin(struct eagl *e, GLint enabled[4])
 	}
 	if (rows == 1) {
 		if (e->lookup == 0) {
-			e->lookup = plain_program(table_fragment, "through a table");
+			e->lookup = plain_program(e, table_fragment, "through a table");
 			e->lookup_matrix = glGetUniformLocation(e->lookup, "vertex_matrix");
 			glUseProgram(e->lookup);
 			glUniform1i(glGetUniformLocation(e->lookup, "table"), 1);
@@ -2816,7 +2931,7 @@ plain_draw_begin(struct eagl *e, GLint enabled[4])
 		program = e->lookup;
 	} else {
 		if (e->plain == 0) {
-			e->plain = plain_program(plain_fragment, "as they are");
+			e->plain = plain_program(e, plain_fragment, "as they are");
 			e->plain_matrix = glGetUniformLocation(e->plain, "vertex_matrix");
 			e->plain_textured = glGetUniformLocation(e->plain, "textured");
 		}
@@ -3028,10 +3143,12 @@ my_glDrawArrays(void *context, GLenum mode, GLint first, GLsizei count)
 	}
 	feedback_barrier(e);
 	if (group_draw_begin(e, enabled)) {
+		fetch_prepare(e, e->colour);
 		glDrawArrays(mode, first, count);
 		group_draw_end(e, enabled);
 	} else {
 		plain = plain_draw_begin(e, enabled);
+		fetch_prepare(e, e->colour);
 		glDrawArrays(mode, first, count);
 		if (plain) {
 			plain_draw_end(e, enabled);
@@ -3067,10 +3184,12 @@ my_glDrawElements(void *context, GLenum mode, GLsizei count, GLenum type, const 
 	}
 	feedback_barrier(e);
 	if (group_draw_begin(e, enabled)) {
+		fetch_prepare(e, e->colour);
 		glDrawElements(mode, count, type, indices);
 		group_draw_end(e, enabled);
 	} else {
 		plain = plain_draw_begin(e, enabled);
+		fetch_prepare(e, e->colour);
 		glDrawElements(mode, count, type, indices);
 		if (plain) {
 			plain_draw_end(e, enabled);
@@ -3177,6 +3296,12 @@ my_glGetString(void *context, GLenum name)
 		}
 		without[used] = 0;
 		string = (const GLubyte *)without;
+	}
+	if (name == GL_EXTENSIONS && string != NULL && fetch_offered && fetch_is_emulated()) {
+		static char with[8192];
+
+		snprintf(with, sizeof(with), "%s GL_EXT_shader_framebuffer_fetch", (const char *)string);
+		string = (const GLubyte *)with;
 	}
 	say("redwood-gl: asked for string %#x: %.900s\n", name, string ? (const char *)string : "(none)");
 	EAGL_LEAVE(e, 0x3b0);
@@ -3464,6 +3589,17 @@ static const char fragment_fetch[] =
 static const char fragment_fetch_end[] =
     "\n#undef main\n"
     "void main() { redwood_last[0] = redwood_colour; redwood_main(); redwood_colour = redwood_data[0]; }\n";
+static const char fragment_fetch_emulated[] =
+    "layout(location = 0) out highp vec4 redwood_colour;\n"
+    "uniform highp sampler2D redwood_behind;\n"
+    "highp vec4 redwood_last[1];\n"
+    "#define gl_LastFragData redwood_last\n"
+    "#define main redwood_main\n"
+    "#line 1\n";
+static const char fragment_fetch_emulated_end[] =
+    "\n#undef main\n"
+    "void main() { redwood_last[0] = texelFetch(redwood_behind, ivec2(gl_FragCoord.xy), 0); redwood_main(); "
+    "redwood_colour = redwood_data[0]; }\n";
 static const char vertex_start[] =
     "#define attribute in\n"
     "#define varying out\n"
@@ -3515,8 +3651,12 @@ my_glShaderSource(void *context, GLuint shader, GLsizei count, const GLchar *con
 	for (line = text; (line = strstr(line, "#extension")) != NULL; line += 2) {
 		size_t length = strcspn(line, "\n");
 
-		strncat(head, line, length);
-		strcat(head, "\n");
+		const char *fetching = strstr(line, "framebuffer_fetch");
+
+		if (fetching == NULL || fetching >= line + length || !fetch_is_emulated()) {
+			strncat(head, line, length);
+			strcat(head, "\n");
+		}
 		line[0] = line[1] = '/';
 		extensions++;
 	}
@@ -3524,8 +3664,8 @@ my_glShaderSource(void *context, GLuint shader, GLsizei count, const GLchar *con
 	parts[3] = text;
 	if (fragment) {
 		fetch = strstr(text, "gl_LastFragData") != NULL;
-		parts[2] = fetch ? fragment_fetch : fragment_plain;
-		parts[4] = fetch ? fragment_fetch_end : fragment_plain_end;
+		parts[2] = !fetch ? fragment_plain : fetch_is_emulated() ? fragment_fetch_emulated : fragment_fetch;
+		parts[4] = !fetch ? fragment_plain_end : fetch_is_emulated() ? fragment_fetch_emulated_end : fragment_fetch_end;
 	}
 	free((void *)e->sources[shader % 64]);
 	e->sources[shader % 64] = text;
@@ -3581,6 +3721,8 @@ my_glLinkProgram(void *context, GLuint program)
 	if (!good) {
 		glGetProgramInfoLog(program, sizeof(said), NULL, said);
 		say("redwood-gl: A PROGRAM DOES NOT LINK (program %u): %s\n", program, said);
+	} else {
+		fetch_linked(e, program);
 	}
 	EAGL_LEAVE(e, 0x12c0);
 }
@@ -3882,6 +4024,7 @@ install(void)
 		trace_lit = strstr(arguments, "gltrace_lit=1") != NULL;
 		trace_look = strstr(arguments, "gltrace_look=1") != NULL;
 		fetch_offered = strstr(arguments, "glfetch=0") == NULL;
+		fetch_emulation = strstr(arguments, "glfetchemu=0") == NULL;
 		group_vibrant_on = strstr(arguments, "glgroup=0") == NULL;
 		feedback_barriers = strstr(arguments, "glbarrier=0") == NULL;
 		if ((argument = strstr(arguments, "gltrace_place=")) != NULL) {
