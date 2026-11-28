@@ -1099,6 +1099,7 @@ static void frame_functions(struct eagl *e);
  */
 #define SNAPS 8
 static int snaps_on;
+static void watch_frame(struct eagl *e);
 
 static void
 snap_frame(struct eagl *e, struct image *image)
@@ -1208,6 +1209,7 @@ frame_end(struct eagl *e, bool finished)
 	if (!e->in_frame) {
 		return;
 	}
+	watch_frame(e);
 	after = now_us();
 	e->in_frame = false;
 	e->frames++;
@@ -2098,6 +2100,7 @@ reads_what_it_writes(struct eagl *e)
 	       *(*(uint8_t **)((char *)ca_context + 0x10) + 0x10) == FUNCTION_VARIABLE_DOWNSAMPLE;
 }
 
+static FILE *watch_file;                /* a frame being watched: see watch_draw() */
 static void
 clear_now(struct eagl *e)
 {
@@ -2115,6 +2118,12 @@ clear_now(struct eagl *e)
 	glScissor(e->unclear_box[0], e->unclear_box[1], e->unclear_box[2], e->unclear_box[3]);
 	glClearColor(e->unclear_colour[0], e->unclear_colour[1], e->unclear_colour[2], e->unclear_colour[3]);
 	glClear(e->unclear);
+	if (watch_file != NULL) {
+		fprintf(watch_file, "clear %#x of framebuffer %u texture %u: %g %g %g %g, scissor %s %d,%d %dx%d\n", e->unclear,
+		    e->framebuffer, e->colour, (double)e->unclear_colour[0], (double)e->unclear_colour[1],
+		    (double)e->unclear_colour[2], (double)e->unclear_colour[3], e->unclear_boxed ? "on" : "off", e->unclear_box[0],
+		    e->unclear_box[1], e->unclear_box[2], e->unclear_box[3]);
+	}
 	e->unclear = 0;
 	(boxed ? glEnable : glDisable)(GL_SCISSOR_TEST);
 	glScissor(box[0], box[1], box[2], box[3]);
@@ -3132,6 +3141,191 @@ my_glVertexAttribPointer(void *context, GLuint index, GLint size, GLenum type, G
 }
 
 /*
+ * With glsnap=1: when a file /var/mobile/glwatch appears ("X Y", a place on the screen), the next frame of 12
+ * draws or more is written to /var/mobile/glwatch.txt: each draw and clear, its program's shaders and uniforms
+ * (a program once), the pixel in the middle of the draw, and in a 1080 x 2160 target the pixel at X, Y.
+ */
+static FILE *watch_file;
+static int watch_x, watch_y, watch_armed;
+static uint8_t watch_seen[4096];
+static int snaps_on;
+
+static void
+watch_program(GLuint program)
+{
+	GLuint shaders[4];
+	GLsizei attached = 0;
+	GLint uniforms = 0;
+	static char text[16384];
+
+	if (program == 0) {
+		return;
+	}
+	if (program < sizeof(watch_seen) && !watch_seen[program]) {
+		watch_seen[program] = 1;
+		glGetAttachedShaders(program, 4, &attached, shaders);
+		for (GLsizei i = 0; i < attached; i++) {
+			GLsizei length = 0;
+
+			glGetShaderSource(shaders[i], sizeof(text), &length, text);
+			fprintf(watch_file, "  == program %u, shader %u:\n%s\n  ==\n", program, shaders[i], text);
+		}
+	}
+	glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &uniforms);
+	for (GLint i = 0; i < uniforms; i++) {
+		char name[96];
+		GLint size = 0, location, parts;
+		GLenum kind = 0;
+
+		glGetActiveUniform(program, (GLuint)i, sizeof(name), NULL, &size, &kind, name);
+		location = glGetUniformLocation(program, name);
+		if (kind == GL_SAMPLER_2D) {
+			GLint unit = -1;
+
+			glGetUniformiv(program, location, &unit);
+			fprintf(watch_file, "    %s = unit %d\n", name, unit);
+			continue;
+		}
+		parts = kind == GL_FLOAT ? 1 : kind >= 0x8b50 && kind <= 0x8b52 ? (GLint)kind - 0x8b4e : kind == 0x8b5c ? 16 :
+		    kind == 0x8b5b ? 9 : 0;
+		for (GLint at = 0; parts != 0 && at < size && at < 8; at++) {
+			GLfloat values[16] = { 0 };
+
+			glGetUniformfv(program, location + at, values);
+			fprintf(watch_file, "    %s+%d =", name, at);
+			for (GLint c = 0; c < parts; c++) {
+				fprintf(watch_file, " %g", (double)values[c]);
+			}
+			fprintf(watch_file, "\n");
+		}
+	}
+}
+
+static void
+watch_draw(struct eagl *e, const char *what, GLenum mode, GLenum type, const void *indices, GLint first, GLsizei count)
+{
+	static const GLfloat identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	const GLfloat *m = e->matrix != NULL ? e->matrix : identity;
+	float low[2] = { 1e9f, 1e9f }, high[2] = { -1e9f, -1e9f }, colour[4] = { 0, 0, 0, 0 };
+	GLint blend[4] = { 0, 0, 0, 0 }, equation = 0, scissor[4] = { 0 }, view[4] = { 0 }, program = 0, width = 0, height = 0;
+	GLboolean mask[4] = { 0 };
+	uint8_t pixel[4] = { 0 }, probe[4] = { 0 };
+	float x, y, w;
+
+	if (e->arrays[0].pointer == NULL || e->arrays[0].type != GL_FLOAT) {
+		count = 0;
+	}
+	for (GLsizei i = 0; i < count && i < 384; i++) {
+		unsigned vertex = indices == NULL ? (unsigned)(first + i) : type == GL_UNSIGNED_SHORT ?
+		    ((const uint16_t *)indices)[i] : type == GL_UNSIGNED_BYTE ? ((const uint8_t *)indices)[i] :
+		    ((const uint32_t *)indices)[i];
+		float place[2];
+
+		memcpy(place, (const uint8_t *)e->arrays[0].pointer + (size_t)vertex * (size_t)e->arrays[0].stride, sizeof(place));
+		for (unsigned axis = 0; axis < 2; axis++) {
+			low[axis] = place[axis] < low[axis] ? place[axis] : low[axis];
+			high[axis] = place[axis] > high[axis] ? place[axis] : high[axis];
+		}
+		if (i == 0 && e->arrays[1].pointer != NULL && e->arrays[1].type == GL_HALF_FLOAT) {
+			uint16_t halves[4];
+
+			memcpy(halves, (const uint8_t *)e->arrays[1].pointer + (size_t)vertex * (size_t)e->arrays[1].stride, 8);
+			for (unsigned part = 0; part < 4; part++) {
+				colour[part] = half_float(halves[part]);
+			}
+		}
+	}
+	glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+	glGetIntegerv(GL_BLEND_SRC_RGB, &blend[0]);
+	glGetIntegerv(GL_BLEND_DST_RGB, &blend[1]);
+	glGetIntegerv(0x80cb, &blend[2]);
+	glGetIntegerv(0x80ca, &blend[3]);
+	glGetIntegerv(0x8009, &equation);
+	glGetIntegerv(GL_SCISSOR_BOX, scissor);
+	glGetIntegerv(GL_VIEWPORT, view);
+	glGetBooleanv(0x0c23, mask);
+	fprintf(watch_file, "%s %u into framebuffer %u texture %u, view %d,%d %dx%d: mode %#x, %d from %g,%g to %g,%g; CA function %u; "
+	    "CA program %u, in use %d; colour %g %g %g %g; blend %s %#x %#x %#x %#x eq %#x; mask %d%d%d%d; scissor %s %d,%d %dx%d\n",
+	    what, e->draws, e->framebuffer, e->colour, view[0], view[1], view[2], view[3], mode, count, (double)low[0], (double)low[1],
+	    (double)high[0], (double)high[1], ca_context != NULL ? *(*(uint8_t **)((char *)ca_context + 0x10) + 0x10) : 90,
+	    e->program, program, (double)colour[0], (double)colour[1], (double)colour[2], (double)colour[3],
+	    glIsEnabled(GL_BLEND) ? "on" : "off", blend[0], blend[1], blend[2], blend[3], equation, mask[0], mask[1], mask[2], mask[3],
+	    glIsEnabled(GL_SCISSOR_TEST) ? "on" : "off", scissor[0], scissor[1], scissor[2], scissor[3]);
+	for (unsigned unit = 0; unit < 8; unit++) {
+		GLint format = 0, swizzle[4] = { 0 };
+		struct image *image;
+
+		if (e->bound[unit] == 0) {
+			continue;
+		}
+		glActiveTexture(GL_TEXTURE0 + unit);
+		glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+		glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
+		glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &format);
+		for (unsigned c = 0; c < 4; c++) {
+			glGetTexParameteriv(GL_TEXTURE_2D, 0x8e42 + c, &swizzle[c]);
+		}
+		image = image_of(e, e->bound[unit]);
+		fprintf(watch_file, "    unit %u: texture %u, %d x %d, %#x, swizzle %x %x %x %x%s", unit, e->bound[unit], width, height,
+		    (unsigned)format, swizzle[0], swizzle[1], swizzle[2], swizzle[3], image == NULL ? "\n" : "");
+		if (image != NULL) {
+			uint32_t pf = IOSurfaceGetPixelFormat(image->surface);
+
+			fprintf(watch_file, ", IOSurface %u '%.4s' %#x/%#x %s%s\n", IOSurfaceGetID(image->surface),
+			    (const char *)&(uint32_t){ __builtin_bswap32(pf) }, image->format, image->type,
+			    image->shared ? "shared" : "copied", image->wrapped ? " wrapped" : "");
+		}
+	}
+	glActiveTexture(GL_TEXTURE0 + e->unit);
+	watch_program((GLuint)program);
+	x = m[0] * (low[0] + high[0]) / 2 + m[4] * (low[1] + high[1]) / 2 + m[12];
+	y = m[1] * (low[0] + high[0]) / 2 + m[5] * (low[1] + high[1]) / 2 + m[13];
+	w = m[3] * (low[0] + high[0]) / 2 + m[7] * (low[1] + high[1]) / 2 + m[15];
+	if (count > 0 && w != 0) {
+		glReadPixels(view[0] + (int)((x / w + 1) / 2 * (float)view[2]), view[1] + (int)((y / w + 1) / 2 * (float)view[3]), 1, 1,
+		    GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+	}
+	fprintf(watch_file, "    left %u %u %u %u in its middle", pixel[0], pixel[1], pixel[2], pixel[3]);
+	if (view[2] == 1080 && view[3] == 2160) {
+		glReadPixels(watch_x, watch_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probe);
+		fprintf(watch_file, "; PROBE %u %u %u %u", probe[0], probe[1], probe[2], probe[3]);
+	}
+	fprintf(watch_file, "\n");
+	while (glGetError() != 0) {
+	}
+}
+
+/* At a frame's end: one that was watched is closed, or the next is, if the file is there. */
+static void
+watch_frame(struct eagl *e)
+{
+	if (watch_file != NULL) {
+		fprintf(watch_file, "---- end of frame %u, %u draws\n", e->frames + 1, e->draws);
+		if (e->draws >= 12 || ++watch_armed > 40) {
+			fclose(watch_file);
+			watch_file = NULL;
+			rename("/var/mobile/glwatch.part", "/var/mobile/glwatch.txt");
+			say("redwood-gl: frame %u watched\n", e->frames + 1);
+		}
+		return;
+	}
+	if (snaps_on && access("/var/mobile/glwatch", F_OK) == 0) {
+		FILE *place = fopen("/var/mobile/glwatch", "r");
+
+		if (place != NULL) {
+			if (fscanf(place, "%d %d", &watch_x, &watch_y) != 2) {
+				watch_x = watch_y = 0;
+			}
+			fclose(place);
+		}
+		unlink("/var/mobile/glwatch");
+		memset(watch_seen, 0, sizeof(watch_seen));
+		watch_armed = 0;
+		watch_file = fopen("/var/mobile/glwatch.part", "w");
+	}
+}
+
+/*
  * CoreAnimation reads what is behind a layer by sampling the texture it is drawing into (Apple's GPUs give
  * what memory held when the pass began). Freedreno keeps the pass in GMEM until a flush: the sampler read
  * older memory, from whatever frame last flushed there (an idea from ios-sailfish, which saw empty reads).
@@ -3228,11 +3422,17 @@ my_glDrawArrays(void *context, GLenum mode, GLint first, GLsizei count)
 	if (group_draw_begin(e, enabled)) {
 		fetch_prepare(e, e->colour);
 		glDrawArrays(mode, first, count);
+		if (watch_file != NULL) {
+			watch_draw(e, "group draw", mode, 0, NULL, first, count);
+		}
 		group_draw_end(e, enabled);
 	} else {
 		plain = plain_draw_begin(e, enabled);
 		fetch_prepare(e, e->colour);
 		glDrawArrays(mode, first, count);
+		if (watch_file != NULL) {
+			watch_draw(e, plain ? "our draw" : "draw", mode, 0, NULL, first, count);
+		}
 		if (plain) {
 			plain_draw_end(e, enabled);
 		}
@@ -3269,11 +3469,17 @@ my_glDrawElements(void *context, GLenum mode, GLsizei count, GLenum type, const 
 	if (group_draw_begin(e, enabled)) {
 		fetch_prepare(e, e->colour);
 		glDrawElements(mode, count, type, indices);
+		if (watch_file != NULL) {
+			watch_draw(e, "group draw", mode, type, indices, 0, count);
+		}
 		group_draw_end(e, enabled);
 	} else {
 		plain = plain_draw_begin(e, enabled);
 		fetch_prepare(e, e->colour);
 		glDrawElements(mode, count, type, indices);
+		if (watch_file != NULL) {
+			watch_draw(e, plain ? "our draw" : "draw", mode, type, indices, 0, count);
+		}
 		if (plain) {
 			plain_draw_end(e, enabled);
 		}
