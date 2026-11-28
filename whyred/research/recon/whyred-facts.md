@@ -1188,6 +1188,18 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - Also seen, not looked into: MobileSlideShow SIGBUS 11:42 (jump to OBJC_CLASS_$_NSPersistentStoreCoordinator
   from -[NSManagedObjectContext _setPersistentStoreCoordinator:]), mediaserverd aborts 11:14, 11:30, 11:39
   (unrecognized selector in VideoToolbox FigGetAlignmentForIOSurfaceOutputToDisplayService, video playback).
+- glwatch, 69 frames of home pages 1 and 2 (2026-11-28, purple wallpaper, scratchpad watch-folder2). Both folder
+  icons come out of ONE backdrop texture: the screen made 8 times smaller over the union of both icons (57x125,
+  our ds8 program), zero quads around the two regions, luminance curve and colour matrix (programs that read
+  their target, one scissored draw a region), 4 times smaller, blur across, blur down with divide=1 (acc /= max(0.001,
+  acc.a)). Folder 1 was always right (211,68,255). Folder 2 was right in 5 frames, yellow (255,254,62) in most,
+  absent in 4, with the same draws. At rest (folder 1 at x=57) always yellow. The watch reads a pixel after every
+  draw, so every draw was flushed and waited for: submission order is not the cause. The result goes with the
+  place of the icons (the geometry).
+  Guess: region 2 is nearly empty in the bad frames, and dividing by an alpha of 1/255 turns 8 bit leftovers
+  into yellow or green. Not yet shown which pass loses region 2.
+- Next: /topaz/glargs "glenv=FD_MESA_DEBUG=sysmem", then nobin, with the user's OK for each UI restart. Then
+  glwatch probes inside region 2 of the small targets.
 
 ## Not yet known
 
