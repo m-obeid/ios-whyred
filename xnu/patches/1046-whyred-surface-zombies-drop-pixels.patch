@@ -1,0 +1,19 @@
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index 39cd170..3b25585 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -1789,9 +1789,14 @@ IOSurfaceRootUserClient::trapRelease(void *id, void *, void *, void *, void *, v
+ 		 * both keep surfaces): reading its seed from an unmapped page crashed
+ 		 * backboardd in IOSurfaceClientGetSeed. The last 256 released views keep
+ 		 * their page (16 KB each), the oldest goes first.
++		 * whyred: and only the page. The view held the surface too, so the last 256 released surfaces of
++		 * every process stayed wired with their pixels (1045 census: 256 MiB alive out of the table at
++		 * boot, 1304 MiB after half an hour). The state mapping holds its own descriptor.
+ 		 */
+ 		OSSafeReleaseNULL(ref->data);
+ 		sweet_surface_put(ref->surface);
++		ref->surface->release();
++		ref->surface = NULL;
+ 		ref->released = true;
+ 		ref->detached = false;
+ 		if (fZombies != NULL && fZombies->setObject(ref)) {
