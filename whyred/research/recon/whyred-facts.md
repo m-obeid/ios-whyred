@@ -1117,8 +1117,15 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   premultiplied (20), framebuffer fetch, variable blur (38/39). Not checked yet: format-0 images as A,R,G,B
   (sailfish 3a5a5d1, 6b6d505), reused texture names start unswizzled (4e90e59), texture barrier for draws that
   sample their own target (0f21904; pass-start snapshots were reverted in cd74654: stale labels, cyan blocks).
-- Next: the user checks folders (home page 2 Utilities, App Library) by eye. If they are still wrong, test
-  /var/root/glargs "glenv=FD_MESA_DEBUG=inorder" to see if batch order is the cause at all.
+- User check 2026-11-28: folders unchanged with the resource table alone.
+- Texture barrier (commit after c15d8fa, userland CI 46171896222, whyred/out/topaz-gl-46171896222): eagl
+  feedback_barrier() calls glTextureBarrierNV (freedreno: a flush) before a draw whose program samples the
+  current colour target (same name, or another texture of the same IOSurface). Idea from ios-sailfish 0f21904.
+  glbarrier=0 turns it off. First 200 frames after install: 115 barriers (programs 22, 34, 38 sampling their
+  own target on units 0 and 1), so CA does read its target and those reads saw stale memory before. Installed
+  2026-11-28, backboardd runs. Folder result by eye: pending.
+- If folders are still wrong: test /var/root/glargs "glenv=FD_MESA_DEBUG=inorder", and check the 256x1 LA08 and
+  RGhA half-float curve textures the folder backdrop samples.
 
 ## Not yet known
 
