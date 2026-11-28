@@ -1,0 +1,97 @@
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index 5b2cc61..39cd170 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -110,6 +110,7 @@ enum {
+ static IOLock       *sweet_surface_lock;
+ static SweetSurface *sweet_surface_table[SWEET_SURFACE_MAX_ID];
+ static uint32_t      sweet_surface_users[SWEET_SURFACE_MAX_ID];
++static int           sweet_surface_owner[SWEET_SURFACE_MAX_ID];        /* whyred: pid that made it (census) */
+ static uint32_t      sweet_surface_next_id = 1;
+ static uint32_t      sweet_surface_creates_logged;
+ static uint64_t      sweet_surface_wired;       /* bytes of buffer surfaces */
+@@ -350,6 +351,7 @@ sweet_surface_insert_locked(SweetSurface *s)
+ 			s->retain();
+ 			sweet_surface_table[id] = s;
+ 			sweet_surface_users[id] = 1;
++			sweet_surface_owner[id] = proc_selfpid();
+ 			*(uint64_t *)s->state->getBytesNoCopy() = id;   /* registry id */
+ 			return true;
+ 		}
+@@ -357,6 +359,68 @@ sweet_surface_insert_locked(SweetSurface *s)
+ 	return false;
+ }
+ 
++/*
++ * whyred: who holds the wired surfaces, logged at each 128 MiB step up or down: bytes by the process
++ * that made them (gone: that process has exited). Table bytes below the counter are surfaces out of
++ * the table but still alive (a retain somebody kept: a GPU buffer, a mapping).
++ */
++static uint64_t sweet_census_at;
++
++static void
++sweet_surface_census(void)
++{
++	struct { int pid; uint32_t n; uint64_t bytes; } o[32];
++	unsigned no = 0, n = 0;
++	uint64_t table = 0, rest = 0, wired = sweet_surface_wired;
++
++	if ((wired > sweet_census_at ? wired - sweet_census_at : sweet_census_at - wired) < (128ull << 20)) {
++		return;
++	}
++	sweet_census_at = wired;
++	IOLockLock(sweet_surface_lock);
++	for (uint32_t id = 1; id < SWEET_SURFACE_MAX_ID; id++) {
++		SweetSurface *s = sweet_surface_table[id];
++		if (s == NULL || OSDynamicCast(IOBufferMemoryDescriptor, s->memory) == NULL) {
++			continue;
++		}
++		unsigned i;
++		for (i = 0; i < no && o[i].pid != sweet_surface_owner[id]; i++) {
++		}
++		if (i == no && no < sizeof(o) / sizeof(o[0])) {
++			o[no].pid = sweet_surface_owner[id];
++			o[no].n = 0;
++			o[no++].bytes = 0;
++		}
++		if (i < no) {
++			o[i].n++;
++			o[i].bytes += s->allocSize;
++		} else {
++			rest += s->allocSize;
++		}
++		table += s->allocSize;
++		n++;
++	}
++	IOLockUnlock(sweet_surface_lock);
++	IOLog("SWEET SURF: census: %llu MiB wired, %llu MiB in %u table surfaces (%llu MiB out of the table, alive)\n",
++	    wired >> 20, table >> 20, n, (wired > table ? wired - table : 0) >> 20);
++	for (unsigned k = 0; k < 8 && k < no; k++) {
++		unsigned best = k;
++		for (unsigned j = k + 1; j < no; j++) {
++			if (o[j].bytes > o[best].bytes) {
++				best = j;
++			}
++		}
++		auto t = o[k]; o[k] = o[best]; o[best] = t;
++		char name[32] = "";
++		proc_name(o[k].pid, name, (int)sizeof(name));
++		IOLog("SWEET SURF: census: pid %d %s: %u surfaces, %llu MiB\n", o[k].pid, name[0] ? name : "(gone)", o[k].n,
++		    o[k].bytes >> 20);
++	}
++	if (rest != 0) {
++		IOLog("SWEET SURF: census: %llu MiB more of other processes\n", rest >> 20);
++	}
++}
++
+ /* Add a user to a surface that may have left the table (port lookups). */
+ static bool
+ sweet_surface_get(SweetSurface *s)
+@@ -1114,6 +1178,7 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+ 	}
+ 	if (ret == kIOReturnSuccess && s->memory == NULL) {
+ 		IOBufferMemoryDescriptor *mem = NULL;
++		sweet_surface_census();
+ 		if ((uint64_t)OSAddAtomic64(s->allocSize, (volatile SInt64 *)&sweet_surface_wired) +
+ 		    s->allocSize <= SWEET_SURFACE_WIRED_MAX) {
+ 			static int gpu_low = -1;        /* boot-arg gpu=1: surfaces the Adreno draws into stay below 4 GiB */
