@@ -1296,8 +1296,20 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   (1080x2160 and downscaled 756x1512) are correct too. So the pink comes later: the 810x1620 ASTC card that CA in
   backboardd uploads is one flat void extent (179,77,179), not a scaled picture. SpringBoard logs (ImageIO)
   "decodeRGBXFromTwiddled:1464: at_encoder_decompress_texels returned: -3" 13 times: Apple's libate misbehaves
-  here. No hardware scaler exists (ScalerCSCDriver not found 39 times). Test tool astctest (ImageIO ASTC round trip
-  on the phone) building.
+  here. No hardware scaler exists (ScalerCSCDriver not found 39 times).
+  astctest (userland/tools, CI 46201604995): ImageIO writes org.khronos.astc; a 64x64 (242,242,247) picture
+  becomes one void extent f2f2 f2f2 f7f7 ffff, decoded right by ImageIO on the phone and by texture2ddecoder.
+  So Apple's ASTC encoder works here (for a flat picture). Left: the 13 "decodeRGBXFromTwiddled ... -3" in
+  SpringBoard (twiddled ASTC, Apple GPU block order, read back on the CPU fails). Guess, not shown: the switcher
+  card falls back to a flat colour then, and that flat (179,77,179) picture is what gets compressed. Next: find
+  which twiddled ASTC SpringBoard reads (likely its own cached switcher thumbnails) and where the colour comes
+  from; a fix could be to make SpringBoard keep snapshots as plain images.
+- Files: FileProviderDaemon (disassembled from the cache): the persona lookup that fails is
+  +[FPDProviderDescriptor personaFromExtensionRecord:] (dispatch_once, persona type 0 "personal"); usermanagerd's
+  personas here are types 4, 6, 5, 6 (99, 199, 1000, 200) and 0/100: no personal persona, so ENOENT. May be normal.
+  The group container lookup (uncachedContainerURLForSecurityApplicationGroupIdentifier:, class 7) does not use
+  personas and succeeds. Domain creation logs only at DEBUG/INFO ("creating default domain for %@", "Adding domain
+  %@ at URL %@ with persona ..."): next step needs a logging profile in /Library/Preferences/Logging (ask the user).
 - Files, 2026-11-29: entcheck (userland/tools, CI) shows the kernel answers XML and DER entitlements right
   (containermanagerd has com.apple.usermanagerd.persona.fetch, fileproviderd has it in its signature).
   usermanagerd's own log /var/logs/usermanagerd.log.0: persona manifest loads, personas 99 199 1000 200 0 100
