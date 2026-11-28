@@ -1248,6 +1248,11 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   empty. Fix (commit after this one): rectangle target mapped to 2D in bind, image, sub image, copy, parameters,
   mipmaps and texImageIOSurface, rectangle uploads get LINEAR and CLAMP_TO_EDGE, ASTC hidden by default (glastc=1
   offers it). Memory cost of uncompressed snapshots not measured.
+- That did not help Safari (user: "nothing has changed"): after it, no upload at all (no compressed, no new
+  large texture). So the rectangle guess was wrong. Likely: that background is an ASTC-only snapshot, which CA
+  cannot use with the extension hidden, and draws nothing. Better fix: Mesa patch, fd5_screen_is_format_supported
+  refuses ASTC (FD_ASTC=1 allows it), so the state tracker's fallback offers the extension and decodes ASTC on
+  the CPU at upload. eagl no longer hides ASTC. The rectangle mapping stays (correct, harmless).
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.

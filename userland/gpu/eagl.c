@@ -4477,13 +4477,7 @@ install(void)
 		}
 		say("redwood-gl: a frame is waited for %s\n", wait_for_frames ? "here, before it is handed to the display" :
 		    "by the display's driver, not here");
-		/*
-		 * The Adreno 509 decodes ASTC wrong: light grey app snapshots came out pink, green too low (app switcher,
-		 * Safari's tab overview). Hidden, CoreAnimation uses uncompressed pictures. glastc=1: offered.
-		 */
-		if (strstr(arguments, "glastc=1") == NULL) {
-			setenv("MESA_EXTENSION_OVERRIDE", "-GL_KHR_texture_compression_astc_ldr", 0);
-		}
+		/* (ASTC: the Adreno 509 decodes it wrong, Mesa decodes it on the CPU instead, see freedreno-darwin.patch) */
 		for (argument = arguments; (argument = strstr(argument, "glenv=")) != NULL; argument += 6) {
 			char setting[128];
 			size_t length = strcspn(argument + 6, " ");

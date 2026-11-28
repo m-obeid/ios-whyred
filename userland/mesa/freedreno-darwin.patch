@@ -448,3 +448,22 @@
     /* We use a null software winsys since we always just render to ordinary
      * driver resources.
      */
+--- a/src/gallium/drivers/freedreno/a5xx/fd5_screen.c
++++ b/src/gallium/drivers/freedreno/a5xx/fd5_screen.c
+@@ -56,6 +56,16 @@
+       retval |= PIPE_BIND_VERTEX_BUFFER;
+    }
+ 
++   /*
++    * Darwin on whyred (Adreno 509): the sampler decodes ASTC wrong, light grey app snapshots came out pink
++    * (green too low). Refused here, the state tracker decodes ASTC on the CPU at upload and still offers
++    * the extension. FD_ASTC=1: the hardware's decoding.
++    */
++   if (util_format_is_compressed(format) &&
++       util_format_description(format)->layout == UTIL_FORMAT_LAYOUT_ASTC &&
++       !debug_get_bool_option("FD_ASTC", false))
++      return false;
++
+    if ((usage & (PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_SHADER_IMAGE)) &&
+        (fd5_pipe2tex(format) != TFMT5_NONE) &&
+        (target == PIPE_BUFFER || util_format_get_blocksize(format) != 12)) {
