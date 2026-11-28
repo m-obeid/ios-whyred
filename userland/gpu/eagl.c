@@ -1092,6 +1092,68 @@ frame_begin(struct eagl *e)
  * library has been waited for already.
  */
 static void frame_functions(struct eagl *e);
+
+/*
+ * Boot-arg glsnap=1: when a file /var/mobile/glsnap appears, the next 8 frames drawn for the screen are kept,
+ * every 2nd pixel of every 2nd row, and written to /var/mobile/glsnap-N.rgba (540 x 1080, bottom row first).
+ */
+#define SNAPS 8
+static int snaps_on;
+
+static void
+snap_frame(struct eagl *e, struct image *image)
+{
+	static uint8_t *kept[SNAPS];
+	static int left;
+	GLsizei width = image->width / 2, height = image->height / 2;
+	uint8_t *all;
+
+	if (left == 0) {
+		if (access("/var/mobile/glsnap", F_OK) != 0) {
+			return;
+		}
+		unlink("/var/mobile/glsnap");
+		left = SNAPS;
+	}
+	if ((all = malloc((size_t)image->width * (size_t)image->height * 4)) == NULL) {
+		return;
+	}
+	if (e->reader == 0) {
+		glGenFramebuffers(1, &e->reader);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, e->reader);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image->texture, 0);
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
+	glReadPixels(0, 0, image->width, image->height, GL_RGBA, GL_UNSIGNED_BYTE, all);
+	glBindFramebuffer(GL_FRAMEBUFFER, e->framebuffer);
+	if ((kept[SNAPS - left] = malloc((size_t)width * (size_t)height * 4)) != NULL) {
+		for (GLsizei y = 0; y < height; y++) {
+			for (GLsizei x = 0; x < width; x++) {
+				memcpy(kept[SNAPS - left] + 4 * ((size_t)y * (size_t)width + (size_t)x),
+				    all + 4 * ((size_t)y * 2 * (size_t)image->width + (size_t)x * 2), 4);
+			}
+		}
+	}
+	free(all);
+	if (--left != 0) {
+		return;
+	}
+	for (int i = 0; i < SNAPS; i++) {
+		char name[64];
+		FILE *file;
+
+		snprintf(name, sizeof(name), "/var/mobile/glsnap-%d.rgba", i);
+		if (kept[i] != NULL && (file = fopen(name, "w")) != NULL) {
+			fwrite(kept[i], 4, (size_t)width * (size_t)height, file);
+			fclose(file);
+		}
+		free(kept[i]);
+		kept[i] = NULL;
+	}
+	say("redwood-gl: %d frames kept, %d x %d, the last is frame %u%s\n", SNAPS, width, height, e->frames + 1,
+	    image->invert ? " (drawn inverted)" : "");
+}
+
 static void
 frame_end(struct eagl *e, bool finished)
 {
@@ -1102,6 +1164,10 @@ frame_end(struct eagl *e, bool finished)
 	clear_now(e);
 	before = now_us();
 	for (unsigned i = 0; i < e->image_count; i++) {
+		if (snaps_on && e->images[i].target && e->images[i].drawn && e->images[i].width == 1080 &&
+		    e->images[i].height == 2160) {
+			snap_frame(e, &e->images[i]);
+		}
 		if (e->images[i].target && e->images[i].drawn && e->images[i].mirror != 0) {
 			target_to_surface(e, &e->images[i]);    /* (the GPU's copy: before what follows sends it out) */
 			in_place++;
@@ -4008,16 +4074,17 @@ install(void)
 	const char *argument;
 
 	/*
-	 * whyred: /var/root/glargs first (the first match wins), so a switch is tried with a restart of backboardd
-	 * instead of a reboot. Then the kernel's boot-args, where a run is told things.
+	 * whyred: /topaz/glargs first (the first match wins), so a switch is tried with a restart of backboardd
+	 * instead of a reboot. Then the kernel's boot-args, where a run is told things. (It was /var/root/glargs,
+	 * which backboardd, user mobile, was never able to open.)
 	 */
-	FILE *extra = fopen("/var/root/glargs", "r");
+	FILE *extra = fopen("/topaz/glargs", "r");
 	if (extra != NULL) {
 		used = fread(arguments, 1, 1000, extra);
 		fclose(extra);
 		arguments[used++] = ' ';
 		arguments[used] = 0;
-		say("redwood-gl: switches from /var/root/glargs: %s\n", arguments);
+		say("redwood-gl: switches from /topaz/glargs: %s\n", arguments);
 	}
 	size = sizeof(arguments) - used - 1;
 	if (sysctlbyname("kern.bootargs", arguments + used, &size, NULL, 0) == 0 || used != 0) {
@@ -4058,6 +4125,7 @@ install(void)
 		all_shaders = strstr(arguments, "glshaders=1") != NULL;
 		census_on = strstr(arguments, "glcensus=1") != NULL;
 		frame_lines = strstr(arguments, "glframes=1") != NULL;
+		snaps_on = strstr(arguments, "glsnap=1") != NULL;
 		latency_lines = strstr(arguments, "touch_lat=1") != NULL;
 		if ((argument = strstr(arguments, "glslow=")) != NULL) {
 			slow_calls_us = strtoull(argument + 7, NULL, 10);

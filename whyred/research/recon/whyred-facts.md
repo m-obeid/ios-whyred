@@ -1139,8 +1139,17 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   no crash in the first minute. Group programs not asked for yet. Result by eye and frame cost (one flush per
   such draw): pending.
 - /var/root/gltest hung when run beside backboardd (no output in 60 s, killed). Cause not known.
-- If folders are still wrong: gltrace of one home screen frame, then FD_MESA_DEBUG=inorder and the 256x1 LA08
-  and RGhA half-float textures.
+- User check 2026-11-28: framebuffer fetch fixed the App Library folder background. The Utilities folder on
+  the home screen is still wrong. Settings keyboard once showed missing textures and black keys.
+- eagl's table of textures with IOSurfaces held 256 and was full (884 messages in b1041.log). In the run of the
+  user's test the first failure came right after the Settings keyboard opened. Now 2048, indexed (commit
+  "room for 2048 textures", CI 46178953140, installed). Keyboard result by eye: pending.
+- VOID: /var/root/glargs was NEVER read. backboardd is user mobile, /var/root is 0750. "switches from" is in no
+  log (39 GL starts, b1035 to b1046). Every switch test above that used it (glgroup=0, glplain=0, glfetch=0,
+  glla=0, FD_MESA_DEBUG=sysmem) tested nothing and needs doing again. The file is now /topaz/glargs.
+- glsnap=1: touch /var/mobile/glsnap, the next 8 screen frames land in /var/mobile/glsnap-N.rgba (540 x 1080,
+  RGBA, bottom row first). No webcam needed.
+- Do not send touches or keys while the user holds the phone (a trace run on 2026-11-28 collided with them).
 
 ## Not yet known
 
