@@ -1159,6 +1159,18 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   group.com.apple.FileProvider.LocalStorage exists without a "File Provider Storage" directory (the Photos
   provider's group has one), no /var/mobile/Library/Application Support/FileProvider, no crash report. Cause
   not known. / has 801 MiB free of 16 GiB.
+- Files without On My iPhone, 2026-11-28 (unified log via scratchpad ulogpull.sh, ulog16-18): fileproviderd
+  discovers com.apple.FileProvider.LocalStorage (8 extensions found) but never starts it (no exec in the kernel
+  log). com.apple.FileProvider.Domains.plist lists every provider with domains {} (Photos too). Files logs
+  "Could not set domain cache for domain ... because storageURLs is empty". Each fileproviderd start logs
+  "(501) Persona List failed with error ... Code=2 No such file or directory"; no UserManagement folder exists
+  (/var/mobile/Library/UserManagement, /private/var/db/UserManagement). The extension's Info.plist:
+  NSExtensionFileProviderDocumentGroup group.com.apple.FileProvider.LocalStorage, default domain enabled.
+  Made by hand (with the user's go): "File Provider Storage" (mobile, 755) in that group's container
+  928922D0-B3B7-4646-B74D-D8A20A5CBA70: no change. User: Files > ... > Edit lists On My iPhone, but enabling it
+  turns itself off on Done. Suspect (not shown): the missing persona data keeps fileproviderd from making the
+  default domain. Next: find what the persona lookup reads (usermanagerd), then fileproviderd's default
+  domain code.
 - glsnap frames 2026-11-28 (top row first, no flip needed): page 2 has two Utilities folders, row 1 light blue
   (82,189,251), row 4 solid yellow in every frame. Pink is grey with low green, red equal to blue: dimmed
   switcher card (207,188,207), around Safari's page (232,185,232). The user saw the pink before 2026-11-28.
