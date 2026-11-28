@@ -1753,7 +1753,6 @@ static const char box_fragment[] =
     "#version 300 es\n"
     "uniform lowp sampler2D texture0;\n"
     "uniform highp vec2 places[4];\n"
-    "in lowp vec4 color;\n"
     "in highp vec2 texcoord;\n"
     "out lowp vec4 result;\n"
     "void main() {\n"
@@ -1763,7 +1762,9 @@ static const char box_fragment[] =
     "    sum += texture(texture0, middle + places[i]) + texture(texture0, middle - places[i]);\n"
     "    sum += texture(texture0, middle + places[i] * vec2(1., -1.)) + texture(texture0, middle + places[i] * vec2(-1., 1.));\n"
     "  }\n"
-    "  result = color * sum * .0625;\n"
+    /* (not times the corners' colour: CoreAnimation fills none in for this function past the first region, and a
+     * second folder icon's backdrop came out green, yellow or not at all) */
+    "  result = sum * .0625;\n"
     "}\n";
 
 static void *ca_context;                /* CoreAnimation's GLContext */
@@ -3313,14 +3314,22 @@ watch_draw(struct eagl *e, const char *what, GLenum mode, GLenum type, const voi
 			unsigned vertex = indices == NULL ? (unsigned)(first + i) : type == GL_UNSIGNED_SHORT ?
 			    ((const uint16_t *)indices)[i] : type == GL_UNSIGNED_BYTE ? ((const uint8_t *)indices)[i] :
 			    ((const uint32_t *)indices)[i];
-			float place[2] = { 0, 0 }, where[2] = { 0, 0 };
+			float place[2] = { 0, 0 }, where[2] = { 0, 0 }, shade[4] = { 0, 0, 0, 0 };
 
 			memcpy(place, (const uint8_t *)e->arrays[0].pointer + (size_t)vertex * (size_t)e->arrays[0].stride, 8);
 			if (e->arrays[2].pointer != NULL && e->arrays[2].type == GL_FLOAT) {
 				memcpy(where, (const uint8_t *)e->arrays[2].pointer + (size_t)vertex * (size_t)e->arrays[2].stride, 8);
 			}
-			fprintf(watch_file, "    v%u %g,%g at %g,%g\n", vertex, (double)place[0], (double)place[1], (double)where[0],
-			    (double)where[1]);
+			if (e->arrays[1].pointer != NULL && e->arrays[1].type == GL_HALF_FLOAT) {
+				uint16_t halves[4];
+
+				memcpy(halves, (const uint8_t *)e->arrays[1].pointer + (size_t)vertex * (size_t)e->arrays[1].stride, 8);
+				for (unsigned part = 0; part < 4; part++) {
+					shade[part] = half_float(halves[part]);
+				}
+			}
+			fprintf(watch_file, "    v%u %g,%g at %g,%g colour %g %g %g %g\n", vertex, (double)place[0], (double)place[1],
+			    (double)where[0], (double)where[1], (double)shade[0], (double)shade[1], (double)shade[2], (double)shade[3]);
 		}
 	}
 	while (glGetError() != 0) {

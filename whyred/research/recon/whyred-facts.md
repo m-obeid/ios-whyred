@@ -1201,6 +1201,16 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - FD_MESA_DEBUG=sysmem for real (log: "in the environment: FD_MESA_DEBUG=sysmem"): the user sees folder 2 green
   with a white gradient, seen before sometimes too. So neither GMEM tiling nor binning is the cause (nobin
   skipped). Next: glwatch saves every small target whole after each draw (/var/mobile/glwatch.bin).
+- CI 46184969310 (that glwatch) installed, tiling back on. 58 frames, page swipes and wiggle mode (scratchpad
+  watch-steps). FOUND: folder 2's region is wrong in the FIRST step, our ds8 program (box_fragment): pixels
+  (0,255,0,0) from an opaque purple screen. Alpha 0 cannot come from averaging opaque pixels, box_fragment
+  multiplies by the vertex colour. Corners 16 on are the second region. 41 of 85 ds8 draws had the green junk,
+  wiggle mode included. CA's own ds4 shader reads no colour. Fix: box_fragment without the colour. The junk
+  colours themselves were not logged (the watch logs them now). My guesses before (dividing by a near zero
+  alpha, missing clears, binning, order) were wrong.
+- The variable blur program (color * c) multiplies by the corner colour too: not looked into.
+- In the step pictures short streaks of old pixels show after the target reading draws and are gone one draw
+  later. Guess: stale CPU cache lines in glReadPixels (1044 cached buffers), not the GPU. Not looked into.
 
 ## Not yet known
 
