@@ -376,6 +376,13 @@ static int sync_frames = 1;             /* boot-arg glsync=0 (a test): a frame's
  * CoreAnimation, to see the difference.
  */
 static int fetch_offered = 1;
+/*
+ * The vibrant colour matrix gives a colour s with an opacity below 1 (premultiplied). CoreAnimation's software
+ * renderer puts s in place of what is behind. On an opaque screen that showed the App Library platters dark,
+ * and a blur that divides by opacity (the search transition) turned them near white (103,118,123 at 122/255
+ * became 204,228,238). Default: s over what is behind, which keeps the screen opaque. Boot-arg glvcm=mix: in place.
+ */
+static int vcm_over = 1;
 static int fetch_emulated = -1;         /* 1: the library has no such extension, see fetch_prepare(); -1: not asked yet */
 static int fetch_emulation = 1;         /* boot-arg glfetchemu=0: not made up for */
 
@@ -1726,7 +1733,7 @@ static const char vibrant_fragment[] =
     "  s = s.r * colours[0] + s.g * colours[1] + s.b * colours[2] + s.a * colours[3] + colours[4];\n"
     "  s.a = clamp(s.a, 0., 1.);\n"
     "  s.rgb = clamp(s.rgb * s.a, 0., 1.);\n"
-    "  result = mix(behind, s, layer.a);\n"
+    "  result = mix(behind, VCM_RESULT, layer.a);\n"
     "}\n";
 static const char masking_fragment[] =
     "#version 300 es\n"
@@ -2246,6 +2253,17 @@ plain_program(struct eagl *e, const char *fragment, const char *what)
 	glAttachShader(program, shader);
 	shader = glCreateShader(GL_FRAGMENT_SHADER);
 	rewritten = fetch_rewritten(fragment);
+	if (rewritten != NULL && strstr(rewritten, "VCM_RESULT") != NULL) {
+		const char *with = vcm_over ? "(s + behind * (1. - s.a))" : "s";
+		char *at = strstr(rewritten, "VCM_RESULT"), *next;
+		size_t size = strlen(rewritten) + strlen(with) + 1;
+
+		if ((next = malloc(size)) != NULL) {
+			snprintf(next, size, "%.*s%s%s", (int)(at - rewritten), rewritten, with, at + strlen("VCM_RESULT"));
+			free(rewritten);
+			rewritten = next;
+		}
+	}
 	text = rewritten != NULL ? rewritten : fragment;
 	glShaderSource(shader, 1, &text, NULL);
 	free(rewritten);
@@ -2593,7 +2611,7 @@ static const char group_over_fragment[] =
     "  s = s.r * colours[0] + s.g * colours[1] + s.b * colours[2] + s.a * colours[3] + colours[4];\n"
     "  s.a = clamp(s.a, 0., 1.);\n"
     "  s.rgb = clamp(s.rgb * s.a, 0., 1.);\n"
-    "  result = mix(behind, s, layer.a);\n"
+    "  result = mix(behind, VCM_RESULT, layer.a);\n"
     "}\n";
 static const char group_flat_fragment[] =
     "#version 300 es\n"
@@ -4363,6 +4381,7 @@ install(void)
 		trace_look = strstr(arguments, "gltrace_look=1") != NULL;
 		fetch_offered = strstr(arguments, "glfetch=0") == NULL;
 		fetch_emulation = strstr(arguments, "glfetchemu=0") == NULL;
+		vcm_over = strstr(arguments, "glvcm=mix") == NULL;
 		group_vibrant_on = strstr(arguments, "glgroup=0") == NULL;
 		feedback_barriers = strstr(arguments, "glbarrier=0") == NULL;
 		if ((argument = strstr(arguments, "gltrace_place=")) != NULL) {

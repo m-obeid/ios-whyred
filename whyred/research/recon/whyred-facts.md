@@ -1218,6 +1218,12 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   has, and ios-sailfish uses it too. It leaves the screen's alpha at about 110 of 255 there. Composited over what
   is behind instead, the platter would come out about (121,177,182), lighter than the background. Which one Apple's
   Metal renderer does is not known. The same program draws the lock screen clock and Control Center circles.
+- App Library platters turn near white during the pull to search (user: light mode). Watched (scratchpad
+  watch-applib3, probe 300,600 in a platter): our vcm draw leaves (103,118,123) at alpha 122, the full screen
+  blur with divide=1 gives 103*255/122 etc, the full screen draw of it (program 81) leaves (204,228,238).
+  Shown, not guessed. Change: vibrant_fragment and group_over_fragment composite s over what is behind
+  (s + behind * (1 - s.a)), keeping the screen opaque, boot-arg glvcm=mix for the old formula. Expected at rest:
+  lighter platters. Also changes the lock screen clock and Control Center circles: check them.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
