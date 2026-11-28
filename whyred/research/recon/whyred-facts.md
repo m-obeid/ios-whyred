@@ -1238,6 +1238,16 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   smoothness. glbarrier=0 would change nothing (0 barriers with fetch emulation on). Kept: /topaz/glargs
   "glsnap=1 glenv=FD_MESA_DEBUG=sysmem". Next: measure presented frames a second, then fewer flushes (reads of
   separate regions sharing one flush).
+- PINK found: app switcher cards and Safari's tab overview are ASTC 4x4 textures (internal format 0x93b0, app
+  snapshots in Apple's AAPL/KTX files with LZFSE chunks). Watched: the dimmed card draw samples a 810x1620 0x93b0
+  texture. With MESA_EXTENSION_OVERRIDE=-GL_KHR_texture_compression_astc_ldr (glargs) CA uploads no compressed
+  textures, the user sees no pink, cards show their content. So the 509's ASTC decode (Mesa a5xx table maps ASTC to
+  hardware formats) gives the low green. Not found which block mode. Mesa's void extent workaround is only on iris.
+  Side effect: Safari's tab overview background turned black (0,0,0): CA then draws it from a GL_TEXTURE_RECTANGLE
+  texture (sampler2DRect, program 50) and eagl passed that target to Mesa, which has none, so the texture stayed
+  empty. Fix (commit after this one): rectangle target mapped to 2D in bind, image, sub image, copy, parameters,
+  mipmaps and texImageIOSurface, rectangle uploads get LINEAR and CLAMP_TO_EDGE, ASTC hidden by default (glastc=1
+  offers it). Memory cost of uncompressed snapshots not measured.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.

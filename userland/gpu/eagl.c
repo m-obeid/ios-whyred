@@ -1339,12 +1339,26 @@ drawing(struct eagl *e)
 
 /* ---- the entries written by hand ---------------------------------------------------------------- */
 
+/*
+ * GL_TEXTURE_RECTANGLE (Apple's OpenGL ES has it, OpenGL ES does not): CoreAnimation binds and fills uncompressed
+ * pictures that way (seen with ASTC hidden: Safari's tab overview background came out black). Such a texture is a
+ * 2D one here; its shaders' sampler2DRect is sampler2D already (fragment_start).
+ */
+#define GL_TEXTURE_RECTANGLE            0x84f5
+
+static GLenum
+flat_target(GLenum target)
+{
+	return target == GL_TEXTURE_RECTANGLE ? GL_TEXTURE_2D : target;
+}
+
 static void
 my_glBindTexture(void *context, GLenum target, GLuint texture)
 {
 	struct eagl *e = context;
 	struct image *image;
 
+	target = flat_target(target);
 	EAGL_ENTER(e, 0x30);
 	if (eagl_tracing) {
 		eagl_trace("glBindTexture(%#x, %u)\n", target, texture);
@@ -3681,8 +3695,16 @@ my_glTexImage2D(void *context, GLenum target, GLint level, GLint internal, GLsiz
     GLenum format, GLenum type, const void *pixels)
 {
 	struct eagl *e = context;
+	bool rectangle = target == GL_TEXTURE_RECTANGLE;
 
+	target = flat_target(target);
 	EAGL_ENTER(e, 0x970);
+	if (rectangle && level == 0) {
+		/* (a rectangle has no mipmaps and clamps: as 2D, a texture that wants mipmaps reads as black) */
+		glTexParameteri(GL_TEXTURE_2D, 0x2801, 0x2601);         /* GL_TEXTURE_MIN_FILTER: GL_LINEAR */
+		glTexParameteri(GL_TEXTURE_2D, 0x2802, 0x812f);         /* GL_TEXTURE_WRAP_S: GL_CLAMP_TO_EDGE */
+		glTexParameteri(GL_TEXTURE_2D, 0x2803, 0x812f);         /* GL_TEXTURE_WRAP_T */
+	}
 	if (level == 0) {
 		note_format(pixels ? "filled" : "empty", (GLenum)internal, format, type, width, height);
 	}
@@ -3723,6 +3745,7 @@ my_glTexSubImage2D(void *context, GLenum target, GLint level, GLint x, GLint y, 
 {
 	struct eagl *e = context;
 
+	target = flat_target(target);
 	EAGL_ENTER(e, 0x9a0);
 	if (eagl_tracing) {
 		eagl_trace("glTexSubImage2D(%#x, %d, %d, %d, %d, %d, %#x, %#x, %p)\n", target, level, x, y, width, height, format, type,
@@ -3749,6 +3772,7 @@ my_glCopyTexSubImage2D(void *context, GLenum target, GLint level, GLint x0, GLin
 {
 	struct eagl *e = context;
 
+	target = flat_target(target);
 	EAGL_ENTER(e, 0x1c8);
 	if (eagl_tracing) {
 		eagl_trace("glCopyTexSubImage2D(%#x, %d, %d, %d, %d, %d, %d, %d)\n", target, level, x0, y0, x, y, width, height);
@@ -3766,11 +3790,42 @@ my_glCopyTexSubImage2D(void *context, GLenum target, GLint level, GLint x0, GLin
 }
 
 static void
+my_glTexParameteri(void *context, GLenum target, GLenum name, GLint value)
+{
+	struct eagl *e = context;
+
+	EAGL_ENTER(e, 0x988);
+	glTexParameteri(flat_target(target), name, value);
+	EAGL_LEAVE(e, 0x988);
+}
+
+static void
+my_glTexParameterf(void *context, GLenum target, GLenum name, GLfloat value)
+{
+	struct eagl *e = context;
+
+	EAGL_ENTER(e, 0x978);
+	glTexParameterf(flat_target(target), name, value);
+	EAGL_LEAVE(e, 0x978);
+}
+
+static void
+my_glGenerateMipmap(void *context, GLenum target)
+{
+	struct eagl *e = context;
+
+	EAGL_ENTER(e, 0x1550);
+	glGenerateMipmap(flat_target(target));
+	EAGL_LEAVE(e, 0x1550);
+}
+
+static void
 my_glCompressedTexImage2D(void *context, GLenum target, GLint level, GLenum internal, GLsizei width, GLsizei height,
     GLint border, GLsizei size, const void *data)
 {
 	struct eagl *e = context;
 
+	target = flat_target(target);
 	EAGL_ENTER(e, 0xbe8);
 	if (level == 0) {
 		note_format("compressed", internal, 0, 0, width, height);
@@ -4179,6 +4234,10 @@ my_texImageIOSurface(id self, SEL selector, IOSurfaceRef surface, unsigned long 
 	eagl_enter(e, 0);
 	clear_now(e);
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+	if (target == GL_TEXTURE_RECTANGLE) {
+		target = GL_TEXTURE_2D;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+	}
 	if (target != GL_TEXTURE_2D || texture == 0 || (image = image_new(e, (GLuint)texture, surface)) == NULL) {
 		say("redwood-gl: -texImageIOSurface: target %#lx, texture %d: not done\n", target, texture);
 		eagl_leave(e, 0x970);
@@ -4418,6 +4477,13 @@ install(void)
 		}
 		say("redwood-gl: a frame is waited for %s\n", wait_for_frames ? "here, before it is handed to the display" :
 		    "by the display's driver, not here");
+		/*
+		 * The Adreno 509 decodes ASTC wrong: light grey app snapshots came out pink, green too low (app switcher,
+		 * Safari's tab overview). Hidden, CoreAnimation uses uncompressed pictures. glastc=1: offered.
+		 */
+		if (strstr(arguments, "glastc=1") == NULL) {
+			setenv("MESA_EXTENSION_OVERRIDE", "-GL_KHR_texture_compression_astc_ldr", 0);
+		}
 		for (argument = arguments; (argument = strstr(argument, "glenv=")) != NULL; argument += 6) {
 			char setting[128];
 			size_t length = strcspn(argument + 6, " ");
