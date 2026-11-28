@@ -1063,6 +1063,27 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - Next: find what backboardd holds wired (IOSurface lookups or mappings not dropped?). Then share A8, LA and
   RGBA (non-BGRA) surfaces through the window: kernel check in surfaceBuffer
   (bytesPerElement != 4), eagl surface_shared ("not BGRA"), gl_osmesa import format.
+- 1043 (commit 9b18976, CI 46041125153, xnu-ios-1043vm.img, 640 MiB pool): IOSurfaces are no longer contiguous
+  with the page table on. Before, each contiguous create scanned all RAM (vm_page_find_contiguous failures)
+  and unlocking took seconds. After vm on: 0 contiguous failures, surfaces 365 MiB, wired 127,751 pages.
+  The user blames the high wired count on Safari.
+- The first 1043 push did not apply on CI and CI skipped it with no error ("Skipping patch ... already
+  upstream, previously applied, or malformed"). Cause: the scratchpad mkfiles.sh matched only
+  "+++ b/FILE" with no timestamp, so it missed 0949 and the local file was stale. After every kernel build,
+  check: gh run view RUN --log | grep "Skipping patch".
+- How ios-sailfish (Pixel 1, A530) holds GPU memory, read only (no license, no code copied): no carve-out.
+  Buffers are ordinary IOBMD pages (non-contiguous) entered in a GPU VA window. The user mapping is cached:
+  a write-combined user mapping of managed pages froze its boot (its 0150a, same as our 1041wc hang). At
+  submit, it cleans and invalidates only the pages the pmap marks modified (pmap_is_modified, then
+  pmap_clear_modify, which write-protects the page so the next write sets the bit again). Flushing whole
+  buffers cost about 1/4 of backboardd's CPU there. Buffer ends run into padding pages that map one scratch
+  page (faults hung its A530). Per-client cap 768 MB.
+- 1044 (commit 556485b, CI 46150372604): the same idea here. With the page table on, gpu_pool now defaults
+  to 0: buffers are cached kernel IOBMD pages, pushed whole once when made, then only written pages at each
+  submission (pushWritten). cpu_prep with MSM_PREP_READ cleans and invalidates the buffer after the wait.
+  gpu_pool=1 brings back 1042. The pool then holds only the page tables and backboardd's screen surfaces, so
+  the image uses WHYRED_GPU_POOL=128 (512 MiB more for iOS than 1043vm). Image: xnu-ios-1044vm.img. Not yet
+  booted.
 
 ## Not yet known
 
