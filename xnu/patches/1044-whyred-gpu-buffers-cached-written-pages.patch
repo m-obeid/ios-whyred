@@ -1,5 +1,5 @@
 diff --git a/iokit/Kernel/arm/RedwoodGPU.cpp b/iokit/Kernel/arm/RedwoodGPU.cpp
-index d899d32..f9d27c6 100644
+index d899d32..c5d1dcf 100644
 --- a/iokit/Kernel/arm/RedwoodGPU.cpp
 +++ b/iokit/Kernel/arm/RedwoodGPU.cpp
 @@ -74,6 +74,10 @@ void redwood_gpu_stop(void);
@@ -8,7 +8,7 @@ index d899d32..f9d27c6 100644
  void RedwoodGPUStop(void);
 +void sweet_dcache_flush(vm_offset_t addr, unsigned length);     /* osfmk/arm/caches.c: clean + invalidate */
 +boolean_t pmap_is_modified(ppnum_t pn);
-+void pmap_clear_modify(ppnum_t pn);
++void pmap_clear_refmod_options(ppnum_t pn, unsigned int mask, unsigned int options, void * arg);
 +boolean_t pmap_valid_page(ppnum_t pn);
  }
  
@@ -39,13 +39,14 @@ index d899d32..f9d27c6 100644
  	(void)PE_parse_boot_argn("gpu_pool", &pool, sizeof(pool));
  	gGPUPool = redwood_gpu_identity() || pool != 0;
  	cached = gGPUPool ? 0 : 1;                      /* pool memory is write-combined already */
-@@ -692,6 +697,34 @@ RedwoodGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint
+@@ -692,6 +697,36 @@ RedwoodGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint
  	return b;
  }
  
 +/*
 + * whyred: a cached buffer's pages the CPU wrote since the last call, out of the cache. The pmap's modified
-+ * bit says which: clearing it write-protects every mapping of the page, and the next write faults and sets
++ * bit says which: clearing it write-protects every mapping of the page (the kernel's too: nothing here
++ * writes through that one after the buffer is made, except gpu_keep=2), and the next write faults and sets
 + * it again. Cleared before the push, so a write racing with it is caught the next time. all: every page
 + * (just made, or the kernel wrote through its own mapping). Returns the bytes pushed.
 + */
@@ -60,7 +61,8 @@ index d899d32..f9d27c6 100644
 +		bool managed = phys != 0 && pmap_valid_page(pn);
 +
 +		if (managed && (all || pmap_is_modified(pn))) {
-+			pmap_clear_modify(pn);
++			/* FF_WIRED: the kernel's own mapping of the buffer is wired, and a skipped mapping leaves the bit set */
++			pmap_clear_refmod_options(pn, 0x01 /* VM_MEM_MODIFIED */, 0x10000 /* PMAP_OPTIONS_FF_WIRED */, NULL);
 +		} else if (managed) {
 +			continue;
 +		}
@@ -74,7 +76,7 @@ index d899d32..f9d27c6 100644
  /* With the lock held. */
  void
  RedwoodGPUUserClient::dropKept(struct gpu_kept * k)
-@@ -792,6 +825,9 @@ RedwoodGPUUserClient::gemNew(struct msm_gem_new * request)
+@@ -792,6 +827,9 @@ RedwoodGPUUserClient::gemNew(struct msm_gem_new * request)
  			IOLockUnlock(gGPULock);
  			if (gGPUKeep == 2) {
  				bzero(b->kernel, (size_t) b->size);
@@ -84,7 +86,7 @@ index d899d32..f9d27c6 100644
  			}
  			return kIOReturnSuccess;
  		}
-@@ -852,7 +888,7 @@ RedwoodGPUUserClient::gemNew(struct msm_gem_new * request)
+@@ -852,7 +890,7 @@ RedwoodGPUUserClient::gemNew(struct msm_gem_new * request)
  		return kIOReturnNoMemory;
  	}
  	if (gGPUCached) {
@@ -93,7 +95,7 @@ index d899d32..f9d27c6 100644
  	}
  
  	IOLockLock(gGPULock);
-@@ -1075,6 +1111,9 @@ RedwoodGPUUserClient::submit(struct msm_gem_submit * request)
+@@ -1075,6 +1113,9 @@ RedwoodGPUUserClient::submit(struct msm_gem_submit * request)
  			b->pushed = began;
  		} else if (!b->seen || !gGPUCached) {
  			continue;
@@ -103,7 +105,7 @@ index d899d32..f9d27c6 100644
  		}
  		redwood_gpu_to_memory(b->kernel, b->size);
  		gGPUStat.flushed += b->size;
-@@ -1288,6 +1327,12 @@ RedwoodGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
+@@ -1288,6 +1329,12 @@ RedwoodGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
  			if (patience == 0 && !(r.cpuPrep.op & MSM_PREP_NOSYNC)) {
  				waitOver(&r.cpuPrep.timeout, redwood_gpu_last());
  			}
