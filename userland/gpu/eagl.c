@@ -3853,6 +3853,17 @@ my_glCompressedTexImage2D(void *context, GLenum target, GLint level, GLenum inte
 	if (level == 0) {
 		note_format("compressed", internal, 0, 0, width, height);
 	}
+	/* glsnap=1: when /var/mobile/glastc appears, the next level 0 upload of a compressed texture goes to a file */
+	if (snaps_on && level == 0 && data != NULL && size > 0 && access("/var/mobile/glastc", F_OK) == 0) {
+		FILE *file = fopen("/var/mobile/glastc.bin", "w");
+
+		unlink("/var/mobile/glastc");
+		if (file != NULL) {
+			fwrite(data, 1, (size_t)size, file);
+			fclose(file);
+			say("redwood-gl: compressed upload kept: format %#x, %d x %d, %d bytes\n", internal, width, height, size);
+		}
+	}
 	glCompressedTexImage2D(target, level, internal, width, height, border, size, data);
 	EAGL_LEAVE(e, 0xbe8);
 }
