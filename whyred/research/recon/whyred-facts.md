@@ -1095,6 +1095,16 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   139,140 pages, free 3,064 pages. Some frames refill 14 to 31 MB of textures from IOSurfaces (30 to 90 ms).
 - 1045 (CI 46159066930): surface census at each 128 MiB step of wired surface memory: MiB by creating pid,
   "(gone)" for exited ones, and MiB alive outside the table (a retain kept by a GPU buffer or a mapping).
+- 1045 result (xnu-ios-1045vm.img; first CI try died on an HTTP 502 fetch, rerun passed): at boot 256 MiB wired,
+  0 MiB of it in the table (8 small SpringBoard surfaces); idle later 1441 MiB wired, 1436 MiB out of the
+  table. Cause: IOSurfaceRootUserClient::trapRelease parks a released view in fZombies (last 256 per
+  client) so its state page stays mapped, and the view kept its retain on the surface: each process's last
+  256 released surfaces stayed wired with their pixels. This is the wired growth seen since the CPU-only
+  boots, freed when backboardd exits.
+- 1046 (commit e081942, CI 46160864255, xnu-ios-1046vm.img): the parked view drops the surface (the state
+  IOMemoryMap holds its own descriptor). Result after 10 min: no census line (wired surfaces never reached
+  128 MiB), wired 30,015 pages (1044b: 139,140 after 35 min), free 5,906 pages, backboardd and SpringBoard
+  up since boot, no new crash report.
 
 ## Not yet known
 
