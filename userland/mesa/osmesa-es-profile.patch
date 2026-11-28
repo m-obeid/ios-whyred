@@ -10,7 +10,7 @@
  typedef struct osmesa_context *OSMesaContext;
 --- a/src/gallium/frontends/osmesa/osmesa.c
 +++ b/src/gallium/frontends/osmesa/osmesa.c
-@@ -615,7 +615,8 @@
+@@ -641,7 +641,8 @@
        case OSMESA_PROFILE:
           profile = attribList[i+1];
           if (profile != OSMESA_CORE_PROFILE &&
@@ -20,7 +20,7 @@
              return NULL;
           break;
        case OSMESA_CONTEXT_MAJOR_VERSION:
-@@ -662,8 +663,8 @@
+@@ -688,8 +689,8 @@
      * Create the rendering context
      */
     memset(&attribs, 0, sizeof(attribs));
@@ -31,3 +31,12 @@
     attribs.major = version_major;
     attribs.minor = version_minor;
     attribs.flags = 0;  /* ST_CONTEXT_FLAG_x */
+@@ -697,6 +698,8 @@
+    attribs.options.disable_blend_func_extended = false;
+    attribs.options.disable_glsl_line_continuations = false;
+    attribs.options.force_glsl_version = 0;
++   /* Darwin on whyred: ASTC the driver refuses (Adreno 509) still offered, decoded on the CPU at upload */
++   attribs.options.allow_compressed_fallback = true;
+ 
+    osmesa_init_st_visual(&attribs.visual,
+                          PIPE_FORMAT_NONE,

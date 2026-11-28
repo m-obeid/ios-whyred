@@ -1258,7 +1258,12 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   texture bound on any unit, and no texture creation failed. Guess: CA lists compressed formats
   (GL_COMPRESSED_TEXTURE_FORMATS) and skips the image when ASTC is not among them. Test: glenv=FD_ASTC=1.
 - backboardd crashed 13:28 and 13:42 in tex_luminance <- surface_to_texture (SIGSEGV 0x40 past a page). The
-  bound came from IOSurfaceGetAllocSize. Fix: mapped_from() asks mach_vm_region where the mapping ends.
+  bound came from IOSurfaceGetAllocSize. Fix: mapped_from() asks vm_region_64 (the iOS SDK has no mach_vm.h)
+  where the mapping ends. CI 46193694703, installed (backup *.premap).
+- glenv=FD_ASTC=1 test: user "pinks back" (Safari background shown again, pink), ASTC uploads logged again (3
+  summary lines; 0 in the hidden and the CPU runs). Cause of the black: Mesa only offers ASTC through its CPU
+  fallback when st option allow_compressed_fallback is set; OSMesa never set it, so refusing ASTC in the driver
+  dropped the extension. Fix: osmesa-es-profile.patch sets attribs.options.allow_compressed_fallback = true.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
