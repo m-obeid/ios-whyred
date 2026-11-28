@@ -1082,8 +1082,19 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   to 0: buffers are cached kernel IOBMD pages, pushed whole once when made, then only written pages at each
   submission (pushWritten). cpu_prep with MSM_PREP_READ cleans and invalidates the buffer after the wait.
   gpu_pool=1 brings back 1042. The pool then holds only the page tables and backboardd's screen surfaces, so
-  the image uses WHYRED_GPU_POOL=128 (512 MiB more for iOS than 1043vm). Image: xnu-ios-1044vm.img. Not yet
-  booted.
+  the image uses WHYRED_GPU_POOL=128 (512 MiB more for iOS than 1043vm). Image: xnu-ios-1044vm.img.
+- xnu-ios-1044vm.img result: translation works, "buffers from kernel memory, cached", UI ran, but 8 to 12 MB
+  left the cache per submission (3.7 to 6.8 ms): no gain. Cause: pmap_clear_modify skips wired mappings
+  (arm_force_fast_fault, pte_is_wired without PMAP_OPTIONS_FF_WIRED) and then leaves PP_ATTR_MODIFIED set.
+  The kernel's own IOBMD mapping is wired, so every page always looked written.
+- Fix (commit 2a6e798, CI 46151414275, xnu-ios-1044bvm.img): pmap_clear_refmod_options(pn, VM_MEM_MODIFIED,
+  PMAP_OPTIONS_FF_WIRED, NULL). Result: 70 to 250 KB per submission while idle or light (110 to 190 us),
+  2.7 MB (1.3 ms) in busy scenes. 35 min soak with use (Safari, Settings, Spotlight, Photos): no GPU fault,
+  no crash report, pool peak 35 MiB of 128.
+- Still in 1044b: wired surface memory reached 1304 MiB (cap SWEET_SURFACE_WIRED_MAX 1536 MiB), wired
+  139,140 pages, free 3,064 pages. Some frames refill 14 to 31 MB of textures from IOSurfaces (30 to 90 ms).
+- 1045 (CI 46159066930): surface census at each 128 MiB step of wired surface memory: MiB by creating pid,
+  "(gone)" for exited ones, and MiB alive outside the table (a retain kept by a GPU buffer or a mapping).
 
 ## Not yet known
 
