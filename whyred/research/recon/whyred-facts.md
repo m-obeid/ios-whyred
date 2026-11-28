@@ -1272,7 +1272,11 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   SpringBoard at run time, is ALL one void extent of (179,77,179): pink before any decoding. Wallpaper uploads
   (1080x2160) decode right. So the snapshot was already pink when SpringBoard compressed it. Suspect: our
   rendering of the app into the snapshot surface (SpringBoard makes 1080x2160 BGRA surfaces, backboardd draws).
-  Next: watch the frame when the user leaves Settings (snapshot time).
+  Watched leaving Settings (scratchpad watch-snap, 17 frames): every frame drew into one full size target (the
+  screen), no second 1080x2160 target. Not seen where the snapshot is rendered. Open guesses: CA's CPU renderer
+  in the render server (not our code), a frame under the watch's 20 draw threshold, or timing.
+  Next: log every attachImage target (not only the first 24) with time and process of the surface, and watch
+  frames of any size while leaving an app.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
