@@ -1208,6 +1208,11 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   wiggle mode included. CA's own ds4 shader reads no colour. Fix: box_fragment without the colour. The junk
   colours themselves were not logged (the watch logs them now). My guesses before (dividing by a near zero
   alpha, missing clears, binning, order) were wrong.
+- FIXED, seen by the user 2026-11-28: commit dff0424, CI 46185741384 (whyred/out/topaz-gl-46185741384), installed
+  (backup /topaz/lib/libtopaz-gl.dylib.prebox). The user: "it worked!" (asked about: folder 2 at rest and while
+  swiping, wiggle mode, minus buttons, App Library; the answer did not go through them one by one).
+  Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
+  wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
 - In the step pictures short streaks of old pixels show after the target reading draws and are gone one draw
   later. Guess: stale CPU cache lines in glReadPixels (1044 cached buffers), not the GPU. Not looked into.
