@@ -114,6 +114,8 @@ typedef GLDEBUGPROC GLDEBUGPROCKHR;
 #define GL_SHADING_LANGUAGE_VERSION     0x8b8c
 #define GL_FRAGMENT_SHADER              0x8b30
 #define GL_TEXTURE                      0x1702
+#define GL_ACTIVE_UNIFORMS              0x8b86
+#define GL_SAMPLER_2D                   0x8b5e
 #define GL_READ_FRAMEBUFFER             0x8ca8
 #define GL_DRAW_FRAMEBUFFER             0x8ca9
 #define GL_READ_FRAMEBUFFER_BINDING     0x8caa
@@ -216,6 +218,7 @@ struct group_texture {
 	GLfloat colours[20];            /* ... and that layer's colour matrix */
 };
 static int group_vibrant_on = 1;        /* boot-arg glgroup=0 */
+static int feedback_barriers = 1;       /* boot-arg glbarrier=0 (see feedback_barrier()) */
 static unsigned group_covered, group_laid, group_flattened;    /* (glframes=1) this frame's */
 
 /* A texture that stands for an IOSurface. */
@@ -303,7 +306,7 @@ struct eagl {
 	unsigned calls, draws, triangles, uploads, clears, last_draws;
 	uint64_t upload_bytes, began, attaching, flushing;
 	/* everything so far */
-	unsigned frames, shaders, programs, errors, shared, refused;
+	unsigned frames, shaders, programs, errors, shared, refused, barriers;
 	uint64_t all_calls, all_draws, all_triangles, readback_us, wait_us, attach_us, flush_us, frame_us;
 	uint64_t gl_us, gl_t0, frames_on_p, frames_on_e;     /* topaz: time inside GL calls; the core the frame ended on */
 	unsigned most_calls, most_triangles;
@@ -499,10 +502,10 @@ summary(struct eagl *e)
 	say("redwood-gl: after %u frames: %llu calls, %llu draws and %llu triangles a frame on average; the most in one: "
 	    "%u calls, %u triangles; %llu us a frame, of which %llu handing the commands on, %llu waiting for the picture "
 	    "to be drawn and %llu copying it out, and before each %llu making textures of IOSurfaces; %u IOSurfaces were "
-	    "the textures' memory, %u had to be copied; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
+	    "the textures' memory, %u had to be copied; %u barriers; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
 	    e->frames, e->all_calls / frames, e->all_draws / frames, e->all_triangles / frames, e->most_calls,
 	    e->most_triangles, e->frame_us / frames, e->flush_us / frames, e->wait_us / frames, e->readback_us / frames,
-	    e->attach_us / frames, e->shared, e->refused, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
+	    e->attach_us / frames, e->shared, e->refused, e->barriers, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
 	{
 		/* topaz profile: inside GL calls (Mesa) vs. the rest of the frame (CoreAnimation), cores, top entries */
 		unsigned top[5] = { 0, 0, 0, 0, 0 };
@@ -2930,6 +2933,80 @@ my_glVertexAttribPointer(void *context, GLuint index, GLint size, GLenum type, G
 	EAGL_LEAVE(e, 0x1000);
 }
 
+/*
+ * CoreAnimation reads what is behind a layer by sampling the texture it is drawing into (Apple's GPUs give
+ * what memory held when the pass began). Freedreno keeps the pass in GMEM until a flush: the sampler read
+ * older memory, from whatever frame last flushed there (an idea from ios-sailfish, which saw empty reads).
+ * Before such a draw, a texture barrier (a flush in freedreno) puts the draws so far into memory. A second
+ * texture of the same IOSurface counts as the same texture.
+ */
+static bool
+same_texture(struct eagl *e, GLuint a, GLuint b)
+{
+	struct image *ia, *ib;
+
+	if (a == b) {
+		return true;
+	}
+	if (e->image_count == 0 || (ia = image_of(e, a)) == NULL || (ib = image_of(e, b)) == NULL) {
+		return false;
+	}
+	return IOSurfaceGetID(ia->surface) == IOSurfaceGetID(ib->surface);
+}
+
+static void
+feedback_barrier(struct eagl *e)
+{
+	GLint framebuffer = 0, type = 0, target = 0, uniforms = 0;
+	unsigned candidates = 0;
+
+	if (!feedback_barriers || e->program == 0) {
+		return;
+	}
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
+	if (framebuffer == 0) {
+		return;
+	}
+	glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+	    &type);
+	if (type != GL_TEXTURE) {
+		return;
+	}
+	glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,
+	    &target);
+	for (unsigned u = 0; u < 8; u++) {
+		if (e->bound[u] != 0 && same_texture(e, e->bound[u], (GLuint)target)) {
+			candidates |= 1u << u;
+		}
+	}
+	if (candidates == 0) {
+		return;
+	}
+	/* (rare: the units the program's samplers read, asked only now) */
+	glGetProgramiv(e->program, GL_ACTIVE_UNIFORMS, &uniforms);
+	for (GLint i = 0; i < uniforms; i++) {
+		char name[96];
+		GLint size = 0, unit = -1;
+		GLenum kind = 0;
+
+		glGetActiveUniform(e->program, (GLuint)i, sizeof(name), NULL, &size, &kind, name);
+		if (kind != GL_SAMPLER_2D) {
+			continue;
+		}
+		glGetUniformiv(e->program, glGetUniformLocation(e->program, name), &unit);
+		if (unit >= 0 && unit < 8 && (candidates & 1u << unit)) {
+			static unsigned told;
+			if (told++ < 8) {
+				say("redwood-gl: program %u samples texture %u on unit %d while drawing into texture %d: barrier\n",
+				    e->program, e->bound[unit], unit, target);
+			}
+			e->barriers++;
+			redwood_gl_texture_barrier();
+			return;
+		}
+	}
+}
+
 static void
 my_glDrawArrays(void *context, GLenum mode, GLint first, GLsizei count)
 {
@@ -2949,6 +3026,7 @@ my_glDrawArrays(void *context, GLenum mode, GLint first, GLsizei count)
 	if (trace_placing) {
 		trace_placed_draw(e, mode, 0, NULL, first, count);
 	}
+	feedback_barrier(e);
 	if (group_draw_begin(e, enabled)) {
 		glDrawArrays(mode, first, count);
 		group_draw_end(e, enabled);
@@ -2987,6 +3065,7 @@ my_glDrawElements(void *context, GLenum mode, GLsizei count, GLenum type, const 
 	if (trace_placing) {
 		trace_placed_draw(e, mode, type, indices, 0, count);
 	}
+	feedback_barrier(e);
 	if (group_draw_begin(e, enabled)) {
 		glDrawElements(mode, count, type, indices);
 		group_draw_end(e, enabled);
@@ -3804,6 +3883,7 @@ install(void)
 		trace_look = strstr(arguments, "gltrace_look=1") != NULL;
 		fetch_offered = strstr(arguments, "glfetch=0") == NULL;
 		group_vibrant_on = strstr(arguments, "glgroup=0") == NULL;
+		feedback_barriers = strstr(arguments, "glbarrier=0") == NULL;
 		if ((argument = strstr(arguments, "gltrace_place=")) != NULL) {
 			char *end = (char *)argument + 14;
 

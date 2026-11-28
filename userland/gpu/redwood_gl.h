@@ -20,6 +20,9 @@ const char *redwood_gl_library(void);                           /* for the log *
  */
 int redwood_gl_surface_texture(struct redwood_gl *gl, uint32_t surface);
 
+/* What was drawn so far reaches memory before the next draw samples it (a texture barrier, else a flush). */
+void redwood_gl_texture_barrier(void);
+
 /*
  * CoreAnimation draws a layer's pixels with one of ninety "functions" (a fragment shader each); these
  * are the names its Metal renderer has for them, four characters a function, in their order.

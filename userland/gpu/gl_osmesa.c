@@ -35,6 +35,7 @@ extern void OSMesaDestroyContext(OSMesaContext context);
 extern void (*OSMesaGetProcAddress(const char *name))(void);
 extern const unsigned char *glGetString(unsigned name);
 extern unsigned glGetError(void);
+extern void glFlush(void);
 
 /*
  * OSMesa draws its "window" into memory handed to it. Nothing here draws into a window (the
@@ -112,4 +113,21 @@ redwood_gl_surface_texture(struct redwood_gl *gl, uint32_t surface)
 	}
 	image_target(GL_TEXTURE_2D, (void *)(uintptr_t)surface);
 	return glGetError() == 0;
+}
+
+void
+redwood_gl_texture_barrier(void)
+{
+	static void (*barrier)(void);
+	static int asked;
+
+	if (!asked) {
+		asked = 1;
+		barrier = (void (*)(void))OSMesaGetProcAddress("glTextureBarrierNV");
+	}
+	if (barrier != NULL) {
+		barrier();
+	} else {
+		glFlush();
+	}
 }
