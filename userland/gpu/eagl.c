@@ -60,7 +60,6 @@
 #include <IOSurface/IOSurfaceRef.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
-#include <mach/mach_vm.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdarg.h>
@@ -831,17 +830,17 @@ unpack_stride(GLsizei width, unsigned pixel)
 static size_t
 mapped_from(const void *at, size_t most)
 {
-	mach_vm_address_t address = (mach_vm_address_t)(uintptr_t)at;
-	mach_vm_size_t size = 0;
+	vm_address_t address = (vm_address_t)(uintptr_t)at;
+	vm_size_t size = 0;
 	vm_region_basic_info_data_64_t info;
 	mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
 	mach_port_t object = MACH_PORT_NULL;
 
-	if (mach_vm_region(mach_task_self(), &address, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count,
-	    &object) != KERN_SUCCESS || address > (mach_vm_address_t)(uintptr_t)at) {
+	if (vm_region_64(mach_task_self(), &address, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count,
+	    &object) != KERN_SUCCESS || address > (vm_address_t)(uintptr_t)at) {
 		return 0;
 	}
-	size -= (mach_vm_size_t)(uintptr_t)at - address;
+	size -= (vm_size_t)(uintptr_t)at - address;
 	return size < most ? (size_t)size : most;
 }
 
