@@ -1105,7 +1105,7 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   IOMemoryMap holds its own descriptor). Result after 10 min: no census line (wired surfaces never reached
   128 MiB), wired 30,015 pages (1044b: 139,140 after 35 min), free 5,906 pages, backboardd and SpringBoard
   up since boot, no new crash report.
-- Mesa one resource per IOSurface (commit after 657f08f, userland CI 46170340643,
+- Mesa one resource per IOSurface (commit afa53b2, userland CI 46170340643,
   whyred/out/topaz-gl-46170340643): osmesa_surface_resource keeps a weak table (256 entries, no reference held,
   entry dropped in a resource_destroy hook) keyed by surface ID, kernel handle and layout. Before, every
   texImageIOSurface and every attachImage mirror made its own pipe_resource on the same kernel buffer, and
