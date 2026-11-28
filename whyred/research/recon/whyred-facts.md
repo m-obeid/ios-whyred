@@ -1150,6 +1150,15 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - glsnap=1: touch /var/mobile/glsnap, the next 8 screen frames land in /var/mobile/glsnap-N.rgba (540 x 1080,
   RGBA, bottom row first). No webcam needed.
 - Do not send touches or keys while the user holds the phone (a trace run on 2026-11-28 collided with them).
+- CI 46179637588 (whyred/out/topaz-gl-46179637588) installed, /topaz/glargs = "glsnap=1". Log: "switches from
+  /topaz/glargs: glsnap=1", the first time a switches file was read.
+- User reports 2026-11-28, not looked into yet: app switcher cards fade to pink where they are shaded, Safari's
+  full screen tab overview is pink behind each tile.
+- User report: Files has no "On My iPhone", nothing saves there. Observed: fileproviderd runs,
+  LocalStorageFileProvider.appex is on disk but no process of it runs, the app group
+  group.com.apple.FileProvider.LocalStorage exists without a "File Provider Storage" directory (the Photos
+  provider's group has one), no /var/mobile/Library/Application Support/FileProvider, no crash report. Cause
+  not known. / has 801 MiB free of 16 GiB.
 
 ## Not yet known
 
