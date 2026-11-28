@@ -17,6 +17,7 @@ on:
       - "userland/gpu/**"
       - "userland/mesa/**"
       - "userland/tools/entcheck.c"
+      - "userland/tools/astctest.c"
       - ".github/workflows/userland.yml"
 
 jobs:
@@ -73,7 +74,8 @@ jobs:
             -o out/topaz/lib/libtopaz-inject.dylib userland/gpu/topaz_inject.c
           $CC -I $INC -o out/bin/gltest userland/gpu/gltest.c out/topaz/lib/libOSMesa.8.dylib
           $CC -o out/bin/entcheck userland/tools/entcheck.c
-          for f in out/topaz/lib/*.dylib out/bin/gltest out/bin/entcheck; do codesign -f -s - $f; done
+          $CC -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o out/bin/astctest userland/tools/astctest.c
+          for f in out/topaz/lib/*.dylib out/bin/gltest out/bin/entcheck out/bin/astctest; do codesign -f -s - $f; done
           file out/topaz/lib/* out/bin/*
           (cd out && shasum -a 256 topaz/lib/* bin/* > SHA256SUMS)
       - uses: actions/upload-artifact@v4
