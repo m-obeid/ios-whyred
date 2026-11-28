@@ -1231,6 +1231,13 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   of CPU time inside draw calls. Earlier builds (1042): about 7.5 ms of GL work a frame. Suspect: the full
   flushes before every target reading draw (fetch emulation, feedback barrier) with GMEM tiling. Not measured
   apart yet: rounds planned with the default, glbarrier=0, FD_MESA_DEBUG=sysmem.
+- Speed rounds 2026-11-28, App Library scrolling about 20 s each (scratchpad speed-r1/r2/r3.log, every 20th
+  frame logged): r1 default 158 ms median for frames of 100+ draws (8 sampled); r2 FD_MESA_DEBUG=sysmem 114 ms
+  (21 sampled), about 20 target reads (flushes) a frame; r3 glfetchemu=0: 8 draws a frame of about 8 ms, but the
+  user saw it slower: CA draws differently without fetch, so backboardd's GL time alone does not measure
+  smoothness. glbarrier=0 would change nothing (0 barriers with fetch emulation on). Kept: /topaz/glargs
+  "glsnap=1 glenv=FD_MESA_DEBUG=sysmem". Next: measure presented frames a second, then fewer flushes (reads of
+  separate regions sharing one flush).
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
