@@ -1253,6 +1253,12 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   cannot use with the extension hidden, and draws nothing. Better fix: Mesa patch, fd5_screen_is_format_supported
   refuses ASTC (FD_ASTC=1 allows it), so the state tracker's fallback offers the extension and decodes ASTC on
   the CPU at upload. eagl no longer hides ASTC. The rectangle mapping stays (correct, harmless).
+- Mesa CPU ASTC (CI 46190863015, installed, backups *.preastc): user sees no pink, Safari's tab overview still
+  black. No compressed upload logged since. Watched: the background draw (CA program with sampler2DRect) has NO
+  texture bound on any unit, and no texture creation failed. Guess: CA lists compressed formats
+  (GL_COMPRESSED_TEXTURE_FORMATS) and skips the image when ASTC is not among them. Test: glenv=FD_ASTC=1.
+- backboardd crashed 13:28 and 13:42 in tex_luminance <- surface_to_texture (SIGSEGV 0x40 past a page). The
+  bound came from IOSurfaceGetAllocSize. Fix: mapped_from() asks mach_vm_region where the mapping ends.
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.

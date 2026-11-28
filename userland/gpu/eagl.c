@@ -58,7 +58,9 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOSurface/IOSurfaceRef.h>
+#include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/mach_vm.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdarg.h>
@@ -821,6 +823,28 @@ unpack_stride(GLsizei width, unsigned pixel)
 }
 
 /* Fill a texture, which is bound, from its IOSurface, unless it is the surface. */
+/*
+ * How many bytes from `at` on are mapped in this task (the region that holds it, to its end). An IOSurface's
+ * allocation size counts from where its memory starts; a client-memory surface starts into a page, and backboardd
+ * read past the end of the mapping twice (tex_luminance, both faults 0x40 into the next page).
+ */
+static size_t
+mapped_from(const void *at, size_t most)
+{
+	mach_vm_address_t address = (mach_vm_address_t)(uintptr_t)at;
+	mach_vm_size_t size = 0;
+	vm_region_basic_info_data_64_t info;
+	mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+	mach_port_t object = MACH_PORT_NULL;
+
+	if (mach_vm_region(mach_task_self(), &address, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count,
+	    &object) != KERN_SUCCESS || address > (mach_vm_address_t)(uintptr_t)at) {
+		return 0;
+	}
+	size -= (mach_vm_size_t)(uintptr_t)at - address;
+	return size < most ? (size_t)size : most;
+}
+
 static void
 surface_to_texture(struct eagl *e, struct image *image)
 {
@@ -862,8 +886,8 @@ surface_to_texture(struct eagl *e, struct image *image)
 	}
 	if (!planar && is_luminance(image->format, image->type)) {
 		tex_luminance(false, image->to, 0, 0, 0, image->width, image->height, image->format, base, row,
-		    flipped != NULL ? row * (size_t)image->height : IOSurfaceGetAllocSize(surface) -
-		    (size_t)(base - (uint8_t *)IOSurfaceGetBaseAddress(surface)));
+		    flipped != NULL ? row * (size_t)image->height : mapped_from(base, IOSurfaceGetAllocSize(surface) -
+		    (size_t)(base - (uint8_t *)IOSurfaceGetBaseAddress(surface))));
 		free(flipped);
 		IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
 		return;
