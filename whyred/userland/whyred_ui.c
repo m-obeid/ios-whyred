@@ -334,13 +334,56 @@ kb_hooks(void)
 static id (*orig_ci_init)(id, SEL, id);
 static int ci_logs;
 
+typedef struct {
+	const char *dli_fname;
+	void *dli_fbase;
+	const char *dli_sname;
+	void *dli_saddr;
+} dl_info_t;
+extern int dladdr(const void *addr, dl_info_t *info);
+
+/* who asks for a Core Image context: up to 10 callers by frame pointers, as image:symbol (2026-11-29: the pink
+ * app switcher cards are one flat colour from correct snapshots; does SpringBoard shrink them with Core Image?) */
+static void
+ci_callers(void)
+{
+	void **frame = __builtin_frame_address(0);
+
+	for (int i = 0; i < 10 && frame != NULL; i++) {
+		void *ret = frame[1];
+		dl_info_t info = { 0 };
+		const char *image = "?", *name = "?";
+
+		if (ret == NULL) {
+			break;
+		}
+		if (dladdr(ret, &info) != 0) {
+			image = info.dli_fname != NULL ? info.dli_fname : "?";
+			name = info.dli_sname != NULL ? info.dli_sname : "?";
+			for (const char *c = image; *c; c++) {
+				if (*c == '/') {
+					image = c + 1;
+				}
+			}
+		}
+		say("  CIContext from ", image);
+		say("    ", name);
+		void **next = frame[0];
+		if (next <= frame) {
+			break;
+		}
+		frame = next;
+	}
+}
+
 static id
 ci_init(id self, SEL cmd, id options)
 {
 	(void)cmd;
 	(void)options;
-	if (ci_logs++ < 2) {
+	if (ci_logs++ < 12) {
 		say("CIContext -> nil (no GPU)", "");
+		ci_callers();
 	}
 	((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("release"));
 	return NULL;

@@ -1304,6 +1304,16 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   card falls back to a flat colour then, and that flat (179,77,179) picture is what gets compressed. Next: find
   which twiddled ASTC SpringBoard reads (likely its own cached switcher thumbnails) and where the colour comes
   from; a fix could be to make SpringBoard keep snapshots as plain images.
+- Pink, more (2026-11-29): fresh cards after a SpringBoard restart are right; the pink is the TINT of unfocused
+  cards (user). Reproduced with Safari + Notes + Settings open (scratchpad look-sw7.png). The 810x1620 flat ASTC
+  block is LDR, values b3b3 4d4d b3b3 ffff: an 8-bit (179,77,179) source, so it was wrong before compression.
+  With ASTC hidden (MESA_EXTENSION_OVERRIDE) the user saw no pink; offered (even with Mesa's CPU decoder) pink.
+  ImageIO's ASTC path is Apple GPU specific (ASTCTwiddler, getWatermark "got ... expected ...", watermark
+  ERROR "created on a different hardware"). Conclusion: CA's own compression of card images is wrong here; ASTC
+  is hidden by default again (eagl, glastc=1 offers it). Safari's tab overview is black then (its launch
+  snapshot file is one black void extent), not checked against a real iPhone.
+- whyred_ui: CIContext hook now logs its callers (no CIContext request seen while making switcher cards).
+  Backup of the old dylib: /var/root/whyred_ui.dylib.preci.
 - Files: FileProviderDaemon (disassembled from the cache): the persona lookup that fails is
   +[FPDProviderDescriptor personaFromExtensionRecord:] (dispatch_once, persona type 0 "personal"); usermanagerd's
   personas here are types 4, 6, 5, 6 (99, 199, 1000, 200) and 0/100: no personal persona, so ENOENT. May be normal.

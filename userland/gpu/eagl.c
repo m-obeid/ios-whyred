@@ -4586,7 +4586,15 @@ install(void)
 		}
 		say("redwood-gl: a frame is waited for %s\n", wait_for_frames ? "here, before it is handed to the display" :
 		    "by the display's driver, not here");
-		/* (ASTC: the Adreno 509 decodes it wrong, Mesa decodes it on the CPU instead, see freedreno-darwin.patch) */
+		/*
+		 * ASTC hidden from CoreAnimation: offered, CoreAnimation compresses app switcher cards itself and they came
+		 * out one flat (179,77,179), the pink of unfocused cards, even with Mesa decoding ASTC right on the CPU
+		 * (freedreno-darwin.patch). Its compression expects Apple's GPU. Hidden, it uses plain pictures, which
+		 * are right. glastc=1: offered.
+		 */
+		if (strstr(arguments, "glastc=1") == NULL) {
+			setenv("MESA_EXTENSION_OVERRIDE", "-GL_KHR_texture_compression_astc_ldr", 0);
+		}
 		for (argument = arguments; (argument = strstr(argument, "glenv=")) != NULL; argument += 6) {
 			char setting[128];
 			size_t length = strcspn(argument + 6, " ");
