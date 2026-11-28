@@ -1124,8 +1124,23 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   glbarrier=0 turns it off. First 200 frames after install: 115 barriers (programs 22, 34, 38 sampling their
   own target on units 0 and 1), so CA does read its target and those reads saw stale memory before. Installed
   2026-11-28, backboardd runs. Folder result by eye: pending.
-- If folders are still wrong: test /var/root/glargs "glenv=FD_MESA_DEBUG=inorder", and check the 256x1 LA08 and
-  RGhA half-float curve textures the folder backdrop samples.
+- User check 2026-11-28: folders unchanged with the barrier too. The 115 barriers show CA samples its target,
+  not that those reads were stale (that was a guess).
+- FOUND (observed): Mesa 25.0.7 sets caps->fbfetch on a6xx only (freedreno_screen.c:575). The 509's extension
+  list has no GL_EXT_shader_framebuffer_fetch. In b1041.log "a colour matrix over what is behind" was NOT MADE
+  in 17 of 17 runs, "a group's vibrant layer over what is behind it" and "... as it would have been" NOT MADE
+  12 of 12, with glUseProgram / glGetUniformLocation / glDrawElements error 0x502. The earlier line here that
+  vibrantColorMatrix and framebuffer fetch are "already present" was wrong for a5xx: the code is there and
+  could not run. It also explains why glfetch=0 and glgroup=0 changed little.
+- Fetch made up for (commit 9b87b53, userland CI 46178212259,
+  whyred/out/topaz-gl-46178212259): shaders texelFetch their target from unit 15 after a texture barrier, the
+  extension is added to the list CA sees. glfetchemu=0 turns it off. Idea from ios-sailfish 0a62c62. Installed
+  2026-11-28 (backup /topaz/lib/libtopaz-gl.dylib.prefetch). Lock screen: vibrant program "made", 0 GL errors,
+  no crash in the first minute. Group programs not asked for yet. Result by eye and frame cost (one flush per
+  such draw): pending.
+- /var/root/gltest hung when run beside backboardd (no output in 60 s, killed). Cause not known.
+- If folders are still wrong: gltrace of one home screen frame, then FD_MESA_DEBUG=inorder and the 256x1 LA08
+  and RGhA half-float textures.
 
 ## Not yet known
 
