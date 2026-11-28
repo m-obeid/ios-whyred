@@ -52,8 +52,22 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## ios-topaz (damjankakak3, MakrSas)
+
+<https://github.com/MakrSas/ios-topaz>: the Redmi Note 12 4G port this tree forks. Its own work
+(patches 0080-0152, `shim/`, its changes to `tools/`) carries no license file yet. It stays the
+authors' and is not under this repository's MIT License until they add one.
+
+## whyred (Mohammad Obeid)
+
+`whyred/` and the whyred changes to `userland/`: MIT License, see [LICENSE](LICENSE). The whyred
+kernel patches (0960 and later) are XNU patches and stay under the APSL 2.0. ios-sailfish
+(joranv1, no license) gave ideas only, such as cached GPU buffers with written-page flushes. No code
+was copied from it.
+
 ## Others
 
-- **ios-sweet** (dipa-studio): the XNU port this tree is built on.
+- **ios-sweet** (dipa-studio): the XNU port this tree is built on. MIT License, Copyright (c) 2026
+  dipa-studio. Its XNU patches (0001-0079) are under the APSL 2.0 like XNU.
 - **Mesa / freedreno**: the OpenGL ES driver for the Adreno.
 - **blacktop/darwin-xnu-build**: the XNU build scripts.
