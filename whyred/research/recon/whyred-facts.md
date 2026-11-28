@@ -1264,6 +1264,15 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   summary lines; 0 in the hidden and the CPU runs). Cause of the black: Mesa only offers ASTC through its CPU
   fallback when st option allow_compressed_fallback is set; OSMesa never set it, so refusing ASTC in the driver
   dropped the extension. Fix: osmesa-es-profile.patch sets attribs.options.allow_compressed_fallback = true.
+  Installed (CI 46194301341, backups *.prefallback). User: still pink.
+- Pink is NOT the decoder: Mesa's CPU ASTC decoder (texcompress_astc.cpp built on the laptop with stubs) and
+  texture2ddecoder both decode the Settings launch snapshot (AAPL KTX, LZFSE, one void extent block) to
+  (242,242,247), dark copy (0,0,0). Safari's launch snapshot is one black void extent (so its black background
+  matches the data). glastc capture (CI 46195884721): the app switcher card upload, 810x1620 0x93b0 made by
+  SpringBoard at run time, is ALL one void extent of (179,77,179): pink before any decoding. Wallpaper uploads
+  (1080x2160) decode right. So the snapshot was already pink when SpringBoard compressed it. Suspect: our
+  rendering of the app into the snapshot surface (SpringBoard makes 1080x2160 BGRA surfaces, backboardd draws).
+  Next: watch the frame when the user leaves Settings (snapshot time).
   Open: the pink (grey with low green), Settings keyboard after the 2048 table, Files without On My iPhone,
   wallpaper gallery assertion, photo wallpapers (Metal).
 - The variable blur program (color * c) multiplies by the corner colour too: not looked into.
