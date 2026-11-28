@@ -1198,8 +1198,9 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   place of the icons (the geometry).
   Guess: region 2 is nearly empty in the bad frames, and dividing by an alpha of 1/255 turns 8 bit leftovers
   into yellow or green. Not yet shown which pass loses region 2.
-- Next: /topaz/glargs "glenv=FD_MESA_DEBUG=sysmem", then nobin, with the user's OK for each UI restart. Then
-  glwatch probes inside region 2 of the small targets.
+- FD_MESA_DEBUG=sysmem for real (log: "in the environment: FD_MESA_DEBUG=sysmem"): the user sees folder 2 green
+  with a white gradient, seen before sometimes too. So neither GMEM tiling nor binning is the cause (nobin
+  skipped). Next: glwatch saves every small target whole after each draw (/var/mobile/glwatch.bin).
 
 ## Not yet known
 

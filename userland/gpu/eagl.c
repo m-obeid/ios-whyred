@@ -3141,11 +3141,11 @@ my_glVertexAttribPointer(void *context, GLuint index, GLint size, GLenum type, G
 }
 
 /*
- * With glsnap=1: when a file /var/mobile/glwatch appears ("X Y", a place on the screen), the next frame of 12
+ * With glsnap=1: when a file /var/mobile/glwatch appears ("X Y", a place on the screen), the next frame of 20
  * draws or more is written to /var/mobile/glwatch.txt: each draw and clear, its program's shaders and uniforms
  * (a program once), the pixel in the middle of the draw, and in a 1080 x 2160 target the pixel at X, Y.
  */
-static FILE *watch_file;
+static FILE *watch_file, *watch_pictures;
 static int watch_x, watch_y, watch_armed;
 static uint8_t watch_seen[4096];
 static int snaps_on;
@@ -3291,6 +3291,38 @@ watch_draw(struct eagl *e, const char *what, GLenum mode, GLenum type, const voi
 		fprintf(watch_file, "; PROBE %u %u %u %u", probe[0], probe[1], probe[2], probe[3]);
 	}
 	fprintf(watch_file, "\n");
+	if (view[2] > 0 && view[3] > 0 && view[2] <= 160 && view[3] <= 320 && watch_pictures != NULL) {
+		/* a small target: all of it, its textures' filters, and the corners of the draw */
+		static uint8_t all[160 * 320 * 4];
+
+		glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		glReadPixels(0, 0, view[2], view[3], GL_RGBA, GL_UNSIGNED_BYTE, all);
+		fprintf(watch_file, "    PICTURE at %ld: %d x %d\n", ftell(watch_pictures), view[2], view[3]);
+		fwrite(all, 4, (size_t)view[2] * (size_t)view[3], watch_pictures);
+		for (unsigned unit = 0; unit < 2; unit++) {
+			GLint state[4] = { 0 };
+
+			glActiveTexture(GL_TEXTURE0 + unit);
+			for (unsigned c = 0; c < 4; c++) {
+				glGetTexParameteriv(GL_TEXTURE_2D, 0x2800 + c, &state[c]);
+			}
+			fprintf(watch_file, "    unit %u mag %#x min %#x wrap %#x %#x\n", unit, state[0], state[1], state[2], state[3]);
+		}
+		glActiveTexture(GL_TEXTURE0 + e->unit);
+		for (GLsizei i = 0; i < count && i < 96; i++) {
+			unsigned vertex = indices == NULL ? (unsigned)(first + i) : type == GL_UNSIGNED_SHORT ?
+			    ((const uint16_t *)indices)[i] : type == GL_UNSIGNED_BYTE ? ((const uint8_t *)indices)[i] :
+			    ((const uint32_t *)indices)[i];
+			float place[2] = { 0, 0 }, where[2] = { 0, 0 };
+
+			memcpy(place, (const uint8_t *)e->arrays[0].pointer + (size_t)vertex * (size_t)e->arrays[0].stride, 8);
+			if (e->arrays[2].pointer != NULL && e->arrays[2].type == GL_FLOAT) {
+				memcpy(where, (const uint8_t *)e->arrays[2].pointer + (size_t)vertex * (size_t)e->arrays[2].stride, 8);
+			}
+			fprintf(watch_file, "    v%u %g,%g at %g,%g\n", vertex, (double)place[0], (double)place[1], (double)where[0],
+			    (double)where[1]);
+		}
+	}
 	while (glGetError() != 0) {
 	}
 }
@@ -3301,9 +3333,13 @@ watch_frame(struct eagl *e)
 {
 	if (watch_file != NULL) {
 		fprintf(watch_file, "---- end of frame %u, %u draws\n", e->frames + 1, e->draws);
-		if (e->draws >= 12 || ++watch_armed > 40) {
+		if (e->draws >= 20 || ++watch_armed > 40) {
 			fclose(watch_file);
 			watch_file = NULL;
+			if (watch_pictures != NULL) {
+				fclose(watch_pictures);
+				watch_pictures = NULL;
+			}
 			rename("/var/mobile/glwatch.part", "/var/mobile/glwatch.txt");
 			say("redwood-gl: frame %u watched\n", e->frames + 1);
 		}
@@ -3322,6 +3358,7 @@ watch_frame(struct eagl *e)
 		memset(watch_seen, 0, sizeof(watch_seen));
 		watch_armed = 0;
 		watch_file = fopen("/var/mobile/glwatch.part", "w");
+		watch_pictures = fopen("/var/mobile/glwatch.bin", "w");
 	}
 }
 
