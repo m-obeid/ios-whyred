@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-ios ]
+install-name:    '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics'
+exports:
+  - targets:     [ arm64-ios ]
+    symbols:     [ _CGImageGetWidth, _CGImageGetHeight, _CGImageGetBitsPerPixel, _CGImageGetBitmapInfo, _CGColorSpaceCreateDeviceRGB, _CGBitmapContextCreate, _CGContextDrawImage ]
+...

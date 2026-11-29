@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-ios ]
+install-name:    '/System/Library/Frameworks/ImageIO.framework/ImageIO'
+exports:
+  - targets:     [ arm64-ios ]
+    symbols:     [ _CGImageSourceCreateWithURL, _CGImageSourceGetType, _CGImageSourceGetCount, _CGImageSourceGetStatus, _CGImageSourceCreateImageAtIndex ]
+...

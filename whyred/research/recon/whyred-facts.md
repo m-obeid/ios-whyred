@@ -1459,3 +1459,18 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - Also: that PaperBoardUI cache folder holds 211 PosterViewController-* folders, 150 MB (leak; disk 97% full).
 - Safari KTX layout: Library/Safari/Thumbnails/*-v2.ktx is plain KTX with "Compression_APPLE APPL" (LZFSE
   "bvx2" stream after an LZFS header). Decoders: scratchpad ktxdec.py / aapldec.py (not in git).
+- FIXED (user confirmed 2026-11-29): the pink/magenta. Real cause: PaperBoardUI saves poster snapshots
+  (PRBPosterExtensionDataStore/.../configurations/<id>/versions/N/RuntimeSnapshot-{home,lock}.atx) with
+  +[PBUIImageOnDiskFormat defaultATX] = atxWithBlockSize:0x44 twiddling:YES (kCGImagePropertyASTCPreTwiddle).
+  ImageIO tags that chunk 'astc' (pre-twiddled; 'ASTC' = linear) but the data is linear here. Reading 'astc'
+  goes through ASTCTextureImp::decodeRGBXFromTwiddled, which fails (at_encoder_decompress_texels -3) and fills
+  magenta; no fallback to linear. Tested with atxdec (whyred/userland/tools): the snapshot decodes magenta, the
+  same file with the tag patched to 'ASTC' decodes to the blue wallpaper. whyred_ui hooks
+  +[PBUIImageOnDiskFormat atxWithBlockSize:twiddling:] to twiddling NO (all UIKit processes; logs in SpringBoard
+  and PosterBoard). New RuntimeSnapshot-lock.atx is 'ASTC' and decodes blue. Safari's overview and switcher
+  cards are right again (user). Old snapshots kept on the phone in /var/root/runtime-snap-backup.
+- Tried and dropped: forcing PBUIMaterialCompositor to PBUIBackdropCompositor (CPU blur) changed nothing,
+  the input was already magenta. The material path renders via PBUICARemoteRenderer -> PBUICALocalRenderer
+  (CoreImage or Metal); still unknown whether that renders right here.
+- Other 'astc' (pre-twiddled) writers may exist (SplashBoard writes AAPL KTX snapshots; ImageIO's writer
+  twiddles whenever kCGImagePropertyASTCPreTwiddle is set). Look for magenta elsewhere.

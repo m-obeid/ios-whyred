@@ -416,6 +416,59 @@ ci_hooks(void)
 }
 
 /*
+ * Wallpaper snapshots (PosterBoard, SpringBoard). PaperBoardUI saves poster snapshots as ATX with
+ * +[PBUIImageOnDiskFormat atxWithBlockSize:twiddling:YES] (kCGImagePropertyASTCPreTwiddle, the 'astc' chunk).
+ * The data comes out linear on this phone, but ImageIO reads an 'astc' chunk through
+ * ASTCTextureImp::decodeRGBXFromTwiddled, which fails here (at_encoder_decompress_texels -3) and leaves magenta,
+ * the ASTC error colour. The wallpaper blurs behind Safari's tab overview and the app switcher were made from
+ * that: one flat pink. With twiddling off the chunk is 'ASTC' (linear) and ImageIO decodes it right (tested:
+ * the same file with the tag changed decodes to the blue wallpaper).
+ */
+static Method
+class_method_listed(const char *class_name, const char *selector)
+{
+	Class c = objc_getClass(class_name);
+	SEL sel = sel_registerName(selector);
+	unsigned int count = 0;
+	Method *list, m = NULL;
+
+	if (c == NULL) {
+		return NULL;
+	}
+	/* the metaclass's list: no +initialize from inside the constructor (see kbs_add) */
+	list = class_copyMethodList(object_getClass((id)c), &count);
+	for (unsigned int i = 0; list != NULL && i < count; i++) {
+		if (method_getName(list[i]) == sel) {
+			m = list[i];
+		}
+	}
+	free(list);
+	return m;
+}
+
+static id (*orig_atx_format)(id, SEL, long, signed char);
+
+static id
+my_atx_format(id self, SEL cmd, long block_size, signed char twiddling)
+{
+	(void)twiddling;
+	return orig_atx_format(self, cmd, block_size, 0);
+}
+
+static void
+atx_hooks(void)
+{
+	Method m = class_method_listed("PBUIImageOnDiskFormat", "atxWithBlockSize:twiddling:");
+
+	if (m == NULL) {
+		return;
+	}
+	orig_atx_format = (id (*)(id, SEL, long, signed char))method_getImplementation(m);
+	method_setImplementation(m, (IMP)my_atx_format);
+	say("poster snapshots: ATX written linear (no pre-twiddle), type ", method_getTypeEncoding(m));
+}
+
+/*
  * Wi-Fi bars probe (SpringBoard only): the status bar icon stays grey while Settings shows bars.
  * SBWiFiManager takes the bars from wifid's SCALED_RSSI and the dBm from RSSI; log both for a while.
  */
@@ -1422,6 +1475,7 @@ whyred_ui_init(void)
 		pl_hooks();
 		return;
 	}
+	atx_hooks();
 	fallback_class = objc_getClass("_UIStatusBarVisualProvider_Fallback");
 	legacy_class = objc_getClass("_UIStatusBarVisualProvider_LegacyPhone");
 	if (fallback_class == NULL || legacy_class == NULL) {
