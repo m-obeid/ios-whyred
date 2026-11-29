@@ -1430,3 +1430,32 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   f058 RX_CTL1.
 - ADSP COPP ids come back as 0xb08f0009: mask with 0xffff.
 - 1023 root watchdog: no rootvnode 120 s after boot -> PSCI reset (boots Linux).
+
+## Pink / magenta: ImageIO's CPU ASTC decode fails (2026-11-29)
+
+- Observed: Safari's tab overview background is not drawn by Safari. Its window is see-through and
+  SpringBoard shows the poster's blurred wallpaper behind it (the user's guess, confirmed). That blur is
+  IOSurface 1596, 810x1620 (0.75 scale); it survives a Safari restart. backboardd never renders it (gltargets).
+- Observed: the blur files are PaperBoardUI caches, /private/var/containers/Data/System/B1C6629F-.../Library/
+  Caches/com.apple.PaperBoardUI/PosterViewController-*/MappedImageCache/Variant-{home,lock}/
+  CachedSnapshot-{UltraLight,MediumGray,Dark}TintedBlur*.cpbitmap: cpbitmap trailer 810 1620 format 6, body is
+  an AAPL KTX, ASTC 4x4. UltraLight is ONE flat void extent (249,198,249): pink before any decode, no blue from
+  the wallpaper. So the blur input was magenta.
+- Observed: magenta (255,0,255) is the ASTC error colour. Safari's own SplashBoard snapshot of the overview is
+  ASTC with valid transparent void extents (0,0,0,0) (texture2ddecoder decodes it right); the switcher card
+  shows exactly those areas magenta. SpringBoard/ImageIO decode through ASTCTextureImp::decodeRGBXFromTwiddled
+  (at_encoder_decompress_texels returned -3, seen before in the unified log).
+- Tested: whyred_ui set QuartzCore's CADeviceSupportsASTC statics (once 0x1e1df7300, answer 0x1e1df72e8,
+  anchor _CATransform3DMakeScale 0x1882f1838, 20H392) to "no" in every UI process (worked, no crash; an
+  interpose of MGGetBoolAnswer does NOT reach QuartzCore, and a CacheExtra entry for ji56BO1mUeT7Qg9RO7Er9w
+  needs a reboot). Result: CA decodes the ASTC blur on the CPU through ImageIO and the user saw pure magenta
+  instead of pink. REVERTED (phone has /var/root/whyred_ui.dylib.preastc again, source not committed).
+- Chain (inference): ImageIO's CPU ASTC decode fails here -> magenta -> PosterBoard blurs a magenta wallpaper
+  snapshot -> flat pink blur stored as ASTC -> CA uploads it as is (pink) or decodes it on the CPU (magenta).
+  ASTC hidden in GL (eagl default) gives black instead: CA has no picture at all.
+- Next: find why at_encoder_decompress_texels returns -3 (ASTCTwiddler path, Apple GPU block order; the
+  astctest round trip of a flat 64x64 picture worked through a different path). Fix the decode (hook, or make
+  ImageIO take the plain path), then delete the PaperBoardUI blur caches so they are made again.
+- Also: that PaperBoardUI cache folder holds 211 PosterViewController-* folders, 150 MB (leak; disk 97% full).
+- Safari KTX layout: Library/Safari/Thumbnails/*-v2.ktx is plain KTX with "Compression_APPLE APPL" (LZFSE
+  "bvx2" stream after an LZFS header). Decoders: scratchpad ktxdec.py / aapldec.py (not in git).
