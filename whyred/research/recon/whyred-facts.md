@@ -1319,8 +1319,9 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   root is HFS+. The persona errors were noise. whyred_ui now hooks -[FPDVolume isEligibleForFPFS:] to YES in
   fileproviderd (needs fileproviderd in kern.exec_inject: set at run time to "/usr/lib/whyred_ui.dylib *app
   backboardd fileproviderd"; NOT in the boot-args yet, so a reboot drops it). Result: "Discovered library at /",
-  default domains created for all 8 providers (Domains.plist files under /var/mobile/Library/Application
-  Support/FileProvider), Files > Browse lists "On My iPhone" and iCloud Drive, LocalStorageFileProvider starts
+  default domains created for all 8 providers (it logs "updated domain plist", but no Domains.plist exists
+  anywhere on / afterwards: kept in memory or the write failed quietly; it makes them again at each start),
+  Files > Browse lists "On My iPhone" and iCloud Drive, LocalStorageFileProvider starts
   for the first time ("exec LocalStorageFileProvider"). Not yet checked: browsing it, saving a file into it.
   FPFS on HFS+ may hit APFS-only features later. Boot-arg change needed: topaz_inject=...,fileproviderd.
 - A UI "freeze" I reported while testing Files was my capture script giving up too early (frames were drawn,
