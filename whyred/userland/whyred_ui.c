@@ -1367,9 +1367,51 @@ gl_load(void)
 	say("gpu: libtopaz-inject.dylib ", h ? "loaded" : "NOT loaded");
 }
 
+/*
+ * fileproviderd (2026-11-29): Files had no "On My iPhone". fileproviderd logs "Non-eligible device
+ * /dev/emmcroot0: non-apfs" and keeps no FileProvider library there; the iOS root here is HFS+ (no APFS in the
+ * kernel), so the local storage provider never gets a domain. -[FPDVolume isEligibleForFPFS:] answers YES here.
+ * (An experiment: FPFS may want APFS features later on.)
+ */
+static long (*orig_fpfs_eligible)(id, SEL, id *);
+static int fpfs_logs;
+
+static long
+fpfs_eligible(id self, SEL cmd, id *error)
+{
+	long was = orig_fpfs_eligible != NULL ? orig_fpfs_eligible(self, cmd, error) : 0;
+
+	if (fpfs_logs++ < 4) {
+		say("FPDVolume isEligibleForFPFS: YES, would have been ", was ? "YES" : "NO");
+	}
+	if (error != NULL) {
+		*error = NULL;
+	}
+	return 1;
+}
+
+static void
+fpfs_hooks(void)
+{
+	Class c = objc_getClass("FPDVolume");
+	Method m = c != NULL ? class_getInstanceMethod(c, sel_registerName("isEligibleForFPFS:")) : NULL;
+
+	if (m == NULL) {
+		say("FPDVolume isEligibleForFPFS: not found", "");
+		return;
+	}
+	orig_fpfs_eligible = (long (*)(id, SEL, id *))method_getImplementation(m);
+	method_setImplementation(m, (IMP)fpfs_eligible);
+	say("FPDVolume isEligibleForFPFS: hooked", "");
+}
+
 __attribute__((constructor)) static void
 whyred_ui_init(void)
 {
+	if (same_text(getprogname(), "fileproviderd")) {
+		fpfs_hooks();
+		return;
+	}
 	if (same_text(getprogname(), "backboardd")) {
 		long t;
 		gl_load();

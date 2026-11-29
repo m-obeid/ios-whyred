@@ -1312,7 +1312,21 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   ERROR "created on a different hardware"). Conclusion: CA's own compression of card images is wrong here; ASTC
   is hidden by default again (eagl, glastc=1 offers it). Safari's tab overview is black then (its launch
   snapshot file is one black void extent), not checked against a real iPhone.
-- whyred_ui: CIContext hook now logs its callers (no CIContext request seen while making switcher cards).
+- FILES "On My iPhone" FOUND and worked around (2026-11-29): with FileProvider debug logging (a profile
+  /Library/Preferences/Logging/Subsystems/com.apple.FileProvider.plist, Level Enable/Persist Debug, removed
+  again afterwards) fileproviderd logs "Non-eligible device /dev/emmcroot0 [16777216]: non-apfs" and "Volume ...
+  not eligible to store FP library, skipping": iOS 16's FileProvider (FPFS) keeps its library only on APFS, our
+  root is HFS+. The persona errors were noise. whyred_ui now hooks -[FPDVolume isEligibleForFPFS:] to YES in
+  fileproviderd (needs fileproviderd in kern.exec_inject: set at run time to "/usr/lib/whyred_ui.dylib *app
+  backboardd fileproviderd"; NOT in the boot-args yet, so a reboot drops it). Result: "Discovered library at /",
+  default domains created for all 8 providers (Domains.plist files under /var/mobile/Library/Application
+  Support/FileProvider), Files > Browse lists "On My iPhone" and iCloud Drive, LocalStorageFileProvider starts
+  for the first time ("exec LocalStorageFileProvider"). Not yet checked: browsing it, saving a file into it.
+  FPFS on HFS+ may hit APFS-only features later. Boot-arg change needed: topaz_inject=...,fileproviderd.
+- A UI "freeze" I reported while testing Files was my capture script giving up too early (frames were drawn,
+  about 80 ms each); Files and fileproviderd were restarted for nothing.
+- Pink: build with ASTC hidden by default (CI 46203866728) installed, backup /topaz/lib/libtopaz-gl.dylib.prehide.
+ (no CIContext request seen while making switcher cards).
   Backup of the old dylib: /var/root/whyred_ui.dylib.preci.
 - Files: FileProviderDaemon (disassembled from the cache): the persona lookup that fails is
   +[FPDProviderDescriptor personaFromExtensionRecord:] (dispatch_once, persona type 0 "personal"); usermanagerd's
