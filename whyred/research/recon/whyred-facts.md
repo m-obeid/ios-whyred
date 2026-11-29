@@ -1323,7 +1323,8 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   anywhere on / afterwards: kept in memory or the write failed quietly; it makes them again at each start),
   Files > Browse lists "On My iPhone" and iCloud Drive, LocalStorageFileProvider starts
   for the first time ("exec LocalStorageFileProvider"). Not yet checked: browsing it, saving a file into it.
-  FPFS on HFS+ may hit APFS-only features later. Boot-arg change needed: topaz_inject=...,fileproviderd.
+  FPFS on HFS+ may hit APFS-only features later. Boot-arg needed: topaz_inject=/usr/lib/whyred_ui.dylib,*app,
+  backboardd,fileproviderd (the scratchpad image script ci-img4.sh has it now; images built before do not).
 - A UI "freeze" I reported while testing Files was my capture script giving up too early (frames were drawn,
   about 80 ms each); Files and fileproviderd were restarted for nothing.
 - Pink: build with ASTC hidden by default (CI 46203866728) installed, backup /topaz/lib/libtopaz-gl.dylib.prehide.
