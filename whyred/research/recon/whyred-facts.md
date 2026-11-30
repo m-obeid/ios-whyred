@@ -1520,3 +1520,25 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - Removed again: the FileProvider debug logging profiles and com.apple.system.logging.plist; the Files and
   fileproviderd probes in whyred_ui (never committed); the errno tracer. Still open: saving a real file from
   another app into On My iPhone; thumbnails answer Cocoa 3328 (not supported); the boot-arg for both groups.
+
+## Boot menu: Linux or iOS from one boot image (2026-12-01)
+
+- Boot partition = mmcblk0p58 (by-partlabel/boot), 64 MiB. Backup 2026-12-01:
+  whyred/backup/boot-mmcblk0p58-20261201.img (not in git), identical to recon/boot.img (Nov 9).
+- whyred/mkdual.sh KERNEL LINUX_BOOT_IMG (same CMDLINE and WHYRED_* as mkboot.sh) -> whyred/out/dual-boot.img.
+  Shim BOOT_MENU=1 (menu.c): "Boot" with Linux / iOS, volume moves, power starts, Linux after 10 s.
+  Keys over SPMI v3 observer channels (PON 0x008 RT_STS bits 0/1, PM660L GPIO7 0x2c6 bit 0 low = vol up).
+- Layout: kernel = gzip(shim | pad to 0x80000 | stock Linux Image) + the stock 27 DTBs; ramdisk = stock
+  initrd, then 4K aligned the XNU payload as LZ4 legacy frames (7.6 MB from 17.4); stock cmdline. mkbootimg
+  with the stock parameters reproduces the stock boot.img byte for byte.
+- Learned: (1) gzip(shim | Linux | payload) = 61 MB unpacked: "Booting OKAY" but the phone stayed in fastboot
+  (logo only), and every later fastboot boot failed with "Failed to load/authenticate boot image: 00000050"
+  until "fastboot reboot bootloader". Keep the unpacked kernel near the stock size. (2) ABL does not load the
+  shim at a 2 MB boundary + 0 (Linux there failed the check), so a trampoline copied behind the Image moves
+  Linux to (shim & ~2 MB) + text_offset = 0x80080000 and jumps (x0 = DTB). (3) ABL put the ramdisk at
+  0x83400000 as for stock; Linux gets /chosen linux,initrd-end cut to 0x84471443 (initrd only).
+- XNU path: the shim unpacks the payload to 0x94b00000 (Linux System RAM 0x94b00000-0x9cbfffff, outside
+  XNU's memory) and boots it as before.
+- Tested with fastboot boot (image sha256 9f443815a4bef6c9...): Linux via the countdown (Linux 4.19.325 up, Kernel code
+  80080000-81ffffff), iOS via vol down + power (SSH, kern.exec_inject from the boot-args with whyred_fp).
+  Not flashed yet.
