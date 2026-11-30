@@ -1458,6 +1458,54 @@ fpfs_hooks(void)
 	say("FPDVolume isEligibleForFPFS: hooked", "");
 }
 
+/*
+ * Remote open (SpringBoard only): write a URL to /var/mobile/whyred-open over SSH and SpringBoard opens
+ * it with LSApplicationWorkspace, as a tap would. For testing without hands on the phone; uiopen gets
+ * no app launched here.
+ */
+static char ro_url[1024];
+
+static void
+ro_now(void *unused)
+{
+	(void)unused;
+	CFStringRef s = CFStringCreateWithCString(NULL, ro_url, 0x08000100);
+	id url = ((id (*)(Class, SEL, CFStringRef))objc_msgSend)(objc_getClass("NSURL"), sel_registerName("URLWithString:"), s);
+	id ws = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("LSApplicationWorkspace"), sel_registerName("defaultWorkspace"));
+	if (url != NULL && ws != NULL) {
+		((signed char (*)(id, SEL, id, id))objc_msgSend)(ws, sel_registerName("openSensitiveURL:withOptions:"), url, NULL);
+		say("remote open: ", ro_url);
+	} else {
+		say("remote open failed: ", ro_url);
+	}
+	CFRelease(s);
+}
+
+static void *
+ro_thread(void *unused)
+{
+	(void)unused;
+	for (;;) {
+		sleep(1);
+		int fd = open("/var/mobile/whyred-open", 0);
+		if (fd < 0) {
+			continue;
+		}
+		long n = read(fd, ro_url, sizeof(ro_url) - 1);
+		close(fd);
+		unlink("/var/mobile/whyred-open");
+		while (n > 0 && (ro_url[n - 1] == '\n' || ro_url[n - 1] == ' ')) {
+			n--;
+		}
+		if (n <= 0) {
+			continue;
+		}
+		ro_url[n] = 0;
+		dispatch_async_f(&_dispatch_main_q, NULL, ro_now);
+	}
+	return NULL;
+}
+
 __attribute__((constructor)) static void
 whyred_ui_init(void)
 {
@@ -1512,6 +1560,8 @@ whyred_ui_init(void)
 		pthread_create(&ft, NULL, fl_hook_thread, NULL);
 		long st;
 		pthread_create(&st, NULL, sounder, NULL);
+		long rt;
+		pthread_create(&rt, NULL, ro_thread, NULL);
 	}
 	if (same_text(getprogname(), "SpringBoard") || same_text(getprogname(), "Preferences")) {
 		long bt;

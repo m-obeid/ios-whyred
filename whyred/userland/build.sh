@@ -22,3 +22,8 @@ ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -adhoc_codesign out/gputest
 # atxdec: decode an image file with ImageIO as SpringBoard does and print pixels (ASTC/ATX debugging)
 clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -c tools/atxdec.c -o out/atxdec.o
 ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -adhoc_codesign out/atxdec.o stubs/libSystem.tbd stubs/CoreFoundation.tbd stubs/ImageIO.tbd stubs/CoreGraphics.tbd -o out/atxdec
+# whyred_fp: Files "On My iPhone" fixes, injected into LocalStorageFileProvider only
+clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -ffreestanding -fvisibility=hidden -c whyred_fp.c -o out/whyred_fp.o
+ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -dylib -install_name /usr/lib/whyred_fp.dylib \
+	-adhoc_codesign out/whyred_fp.o stubs/libSystem.tbd stubs/FileProvider.tbd -o out/whyred_fp.dylib
+ls -l out/whyred_fp.dylib
