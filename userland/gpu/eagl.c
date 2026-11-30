@@ -313,6 +313,16 @@ struct eagl {
 	uint64_t upload_bytes, began, attaching, flushing;
 	/* everything so far */
 	unsigned frames, shaders, programs, errors, shared, refused, barriers, fetches;
+	/*
+	 * Target reads without a flush (fetch_prepare()): what was drawn into ftarget since the last texture
+	 * barrier lies inside fbox (vertex space, with fmatrix). A read whose own rectangle (cur_box) misses it
+	 * finds those pixels already in memory. fbox_valid false: unknown, the next read flushes.
+	 */
+	bool fbox_valid, cur_box_ok;
+	float fbox[4], cur_box[4];
+	GLfloat fmatrix[16];
+	GLuint ftarget;
+	unsigned fetch_skips;
 	GLuint fetch_sampler;
 	uint8_t fetch_programs[FETCH_PROGRAMS];         /* 1: the program reads its target by fetch_prepare() */
 	uint64_t all_calls, all_draws, all_triangles, readback_us, wait_us, attach_us, flush_us, frame_us;
@@ -386,6 +396,9 @@ static int fetch_offered = 1;
 static int vcm_over = 1;
 static int fetch_emulated = -1;         /* 1: the library has no such extension, see fetch_prepare(); -1: not asked yet */
 static int fetch_emulation = 1;         /* boot-arg glfetchemu=0: not made up for */
+static int fetch_skipping = 1;          /* boot-arg glfetchskip=0: every target read flushes (fetch_prepare()) */
+#define FBOX_MARGIN 2.0f                /* vertex units kept between a read and what is not flushed yet */
+static const GLfloat fbox_identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
 #define GL_SCISSOR_TEST                 0x0c11
 #define GL_SCISSOR_BOX                  0x0c10
@@ -519,10 +532,10 @@ summary(struct eagl *e)
 	say("redwood-gl: after %u frames: %llu calls, %llu draws and %llu triangles a frame on average; the most in one: "
 	    "%u calls, %u triangles; %llu us a frame, of which %llu handing the commands on, %llu waiting for the picture "
 	    "to be drawn and %llu copying it out, and before each %llu making textures of IOSurfaces; %u IOSurfaces were "
-	    "the textures' memory, %u had to be copied; %u barriers, %u target reads; %u textures with IOSurfaces at most; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
+	    "the textures' memory, %u had to be copied; %u barriers, %u target reads (%u without a flush); %u textures with IOSurfaces at most; %u shaders, %u programs; biggest texture %u x %u; %u errors\n",
 	    e->frames, e->all_calls / frames, e->all_draws / frames, e->all_triangles / frames, e->most_calls,
 	    e->most_triangles, e->frame_us / frames, e->flush_us / frames, e->wait_us / frames, e->readback_us / frames,
-	    e->attach_us / frames, e->shared, e->refused, e->barriers, e->fetches, e->most_images, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
+	    e->attach_us / frames, e->shared, e->refused, e->barriers, e->fetches, e->fetch_skips, e->most_images, e->shaders, e->programs, widest_texture, tallest_texture, e->errors);
 	{
 		/* topaz profile: inside GL calls (Mesa) vs. the rest of the frame (CoreAnimation), cores, top entries */
 		unsigned top[5] = { 0, 0, 0, 0, 0 };
@@ -2230,6 +2243,7 @@ clear_now(struct eagl *e)
 	if (e->unclear == 0) {
 		return;
 	}
+	e->fbox_valid = false;
 	boxed = glIsEnabled(GL_SCISSOR_TEST);
 	glGetIntegerv(GL_SCISSOR_BOX, box);
 	glGetFloatv(GL_COLOR_CLEAR_VALUE, colour);
@@ -2316,8 +2330,84 @@ fetch_prepare(struct eagl *e, GLuint target)
 	glActiveTexture(GL_TEXTURE0 + FETCH_UNIT);
 	glBindTexture(GL_TEXTURE_2D, target);
 	glActiveTexture(GL_TEXTURE0 + e->unit);
-	redwood_gl_texture_barrier();
 	e->fetches++;
+	if (fetch_skipping && e->fbox_valid && e->cur_box_ok && target != 0 && target == e->ftarget &&
+	    memcmp(e->fmatrix, e->matrix != NULL ? e->matrix : fbox_identity, sizeof(e->fmatrix)) == 0 &&
+	    (e->cur_box[2] + FBOX_MARGIN < e->fbox[0] || e->fbox[2] + FBOX_MARGIN < e->cur_box[0] ||
+	     e->cur_box[3] + FBOX_MARGIN < e->fbox[1] || e->fbox[3] + FBOX_MARGIN < e->cur_box[1])) {
+		e->fetch_skips++;       /* nothing drawn since the last flush lies where this draw reads */
+		return;
+	}
+	redwood_gl_texture_barrier();
+	e->fbox_valid = e->cur_box_ok && target != 0;
+	e->ftarget = target;
+	memcpy(e->fmatrix, e->matrix != NULL ? e->matrix : fbox_identity, sizeof(e->fmatrix));
+	e->fbox[0] = e->fbox[1] = 1e30f;
+	e->fbox[2] = e->fbox[3] = -1e30f;
+}
+
+/*
+ * The draw's rectangle in vertex space, from CoreAnimation's client vertex array (attribute 0), for
+ * fetch_prepare(). Unknown (false) with a buffer object, a projective matrix or w other than 1.
+ */
+static bool
+draw_box(struct eagl *e, GLenum type, const void *indices, GLint first, GLsizei count, float box[4])
+{
+	const GLfloat *m = e->matrix != NULL ? e->matrix : fbox_identity;
+	GLint buffer = 0;
+
+	if (e->arrays[0].pointer == NULL || e->arrays[0].type != GL_FLOAT || e->arrays[0].size < 2 || count <= 0 ||
+	    count > 4096 || m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1) {
+		return false;
+	}
+	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &buffer);
+	if (buffer != 0) {
+		return false;
+	}
+	if (indices != NULL) {
+		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &buffer);
+		if (buffer != 0 || (type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_INT)) {
+			return false;
+		}
+	}
+	size_t stride = e->arrays[0].stride ? (size_t)e->arrays[0].stride : (size_t)e->arrays[0].size * sizeof(GLfloat);
+	box[0] = box[1] = 1e30f;
+	box[2] = box[3] = -1e30f;
+	for (GLsizei i = 0; i < count; i++) {
+		unsigned vertex = indices == NULL ? (unsigned)(first + i) : type == GL_UNSIGNED_SHORT ?
+		    ((const uint16_t *)indices)[i] : type == GL_UNSIGNED_BYTE ? ((const uint8_t *)indices)[i] :
+		    ((const uint32_t *)indices)[i];
+		GLfloat v[4] = { 0, 0, 0, 1 };
+
+		memcpy(v, (const uint8_t *)e->arrays[0].pointer + (size_t)vertex * stride,
+		    (size_t)(e->arrays[0].size > 4 ? 4 : e->arrays[0].size) * sizeof(GLfloat));
+		if (v[3] != 1 || v[0] != v[0] || v[1] != v[1]) {
+			return false;
+		}
+		box[0] = v[0] < box[0] ? v[0] : box[0];
+		box[1] = v[1] < box[1] ? v[1] : box[1];
+		box[2] = v[0] > box[2] ? v[0] : box[2];
+		box[3] = v[1] > box[3] ? v[1] : box[3];
+	}
+	return true;
+}
+
+/* After a draw into the target: what it covered joins fbox (or fbox becomes unknown). */
+static void
+draw_done(struct eagl *e, bool ours)
+{
+	if (e->fbox_valid) {
+		if (!e->cur_box_ok || ours || e->colour != e->ftarget ||
+		    memcmp(e->fmatrix, e->matrix != NULL ? e->matrix : fbox_identity, sizeof(e->fmatrix)) != 0) {
+			e->fbox_valid = false;
+		} else {
+			e->fbox[0] = e->cur_box[0] < e->fbox[0] ? e->cur_box[0] : e->fbox[0];
+			e->fbox[1] = e->cur_box[1] < e->fbox[1] ? e->cur_box[1] : e->fbox[1];
+			e->fbox[2] = e->cur_box[2] > e->fbox[2] ? e->cur_box[2] : e->fbox[2];
+			e->fbox[3] = e->cur_box[3] > e->fbox[3] ? e->cur_box[3] : e->fbox[3];
+		}
+	}
+	e->cur_box_ok = false;
 }
 
 /* One of our fragment shaders that declares "inout result", as it is or with the read made up for (to be freed). */
@@ -3597,14 +3687,17 @@ my_glDrawArrays(void *context, GLenum mode, GLint first, GLsizei count)
 	if (group_draw_begin(e, enabled)) {
 		fetch_prepare(e, e->colour);
 		glDrawArrays(mode, first, count);
+		draw_done(e, true);
 		if (watch_file != NULL) {
 			watch_draw(e, "group draw", mode, 0, NULL, first, count);
 		}
 		group_draw_end(e, enabled);
 	} else {
 		plain = plain_draw_begin(e, enabled);
+		e->cur_box_ok = fetch_skipping && fetch_emulated == 1 && draw_box(e, 0, NULL, first, count, e->cur_box);
 		fetch_prepare(e, e->colour);
 		glDrawArrays(mode, first, count);
+		draw_done(e, false);
 		if (watch_file != NULL) {
 			watch_draw(e, plain ? "our draw" : "draw", mode, 0, NULL, first, count);
 		}
@@ -3644,14 +3737,17 @@ my_glDrawElements(void *context, GLenum mode, GLsizei count, GLenum type, const 
 	if (group_draw_begin(e, enabled)) {
 		fetch_prepare(e, e->colour);
 		glDrawElements(mode, count, type, indices);
+		draw_done(e, true);
 		if (watch_file != NULL) {
 			watch_draw(e, "group draw", mode, type, indices, 0, count);
 		}
 		group_draw_end(e, enabled);
 	} else {
 		plain = plain_draw_begin(e, enabled);
+		e->cur_box_ok = fetch_skipping && fetch_emulated == 1 && draw_box(e, type, indices, 0, count, e->cur_box);
 		fetch_prepare(e, e->colour);
 		glDrawElements(mode, count, type, indices);
+		draw_done(e, false);
 		if (watch_file != NULL) {
 			watch_draw(e, plain ? "our draw" : "draw", mode, type, indices, 0, count);
 		}
@@ -3673,6 +3769,7 @@ my_glFinish(void *context)
 {
 	struct eagl *e = context;
 
+	e->fbox_valid = false;
 	EAGL_ENTER(e, 0x2d0);
 	if (eagl_tracing) {
 		eagl_trace("glFinish()\n");
@@ -3688,6 +3785,8 @@ my_glFlush(void *context)
 {
 	struct eagl *e = context;
 	uint64_t began;
+
+	e->fbox_valid = false;
 
 	EAGL_ENTER(e, 0x2d8);
 	if (eagl_tracing) {
@@ -3947,6 +4046,7 @@ my_glBindFramebuffer(void *context, GLenum target, GLuint framebuffer)
 {
 	struct eagl *e = context;
 
+	e->fbox_valid = false;
 	EAGL_ENTER(e, 0x1508);
 	if (eagl_tracing) {
 		eagl_trace("glBindFramebuffer(%#x, %u)\n", target, framebuffer);
@@ -4549,6 +4649,7 @@ install(void)
 		trace_look = strstr(arguments, "gltrace_look=1") != NULL;
 		fetch_offered = strstr(arguments, "glfetch=0") == NULL;
 		fetch_emulation = strstr(arguments, "glfetchemu=0") == NULL;
+		fetch_skipping = strstr(arguments, "glfetchskip=0") == NULL;
 		vcm_over = strstr(arguments, "glvcm=mix") == NULL;
 		group_vibrant_on = strstr(arguments, "glgroup=0") == NULL;
 		feedback_barriers = strstr(arguments, "glbarrier=0") == NULL;
