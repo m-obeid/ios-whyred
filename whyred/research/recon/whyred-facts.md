@@ -1509,7 +1509,10 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   /usr/lib/whyred_fp.dylib LocalStorageFileProvider". The next image needs topaz_inject with both groups
   (commas for spaces; ";" separates groups, patch 0919's parser handles it):
   topaz_inject=/usr/lib/whyred_ui.dylib,*app,backboardd,fileproviderd;/usr/lib/whyred_fp.dylib,LocalStorageFileProvider
-  Not yet checked: whether the boot command line keeps the ";".
+  The boot-args live in the payload (mkpayload), not in ABL's cmdline, so the ";" stays.
+- Image whyred/out/xnu-ios-1046files.img (sha256 4eeba40a9aebe868...) = xnu-ios-1046vm.img with that
+  topaz_inject. Built from kernel CI 46160864255 with WHYRED_NATIVE=1 WHYRED_GPU_POOL=128 WHYRED_EXTENTS=...
+  (a rebuild of 1046vm with these settings differs only in the header id and the ADT random-seed). Not booted yet.
 - whyred_ui: SpringBoard watches /var/mobile/whyred-open and opens the URL written there with
   LSApplicationWorkspace openSensitiveURL (uiopen launches nothing here). /var/root/openfiles.sh restarts Files
   and the provider and opens Files (retries: the first open right after killall gets lost). The touch server
