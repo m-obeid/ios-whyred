@@ -1507,7 +1507,9 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - Result, user confirmed 2026-11-30: On My iPhone lists items, opens folders, creates and deletes folders.
 - Runtime only: kern.exec_inject="/usr/lib/whyred_ui.dylib *app backboardd fileproviderd;
   /usr/lib/whyred_fp.dylib LocalStorageFileProvider". The next image needs topaz_inject with both groups
-  (commas for spaces; ";" separates groups: check the boot-arg parser keeps ";").
+  (commas for spaces; ";" separates groups, patch 0919's parser handles it):
+  topaz_inject=/usr/lib/whyred_ui.dylib,*app,backboardd,fileproviderd;/usr/lib/whyred_fp.dylib,LocalStorageFileProvider
+  Not yet checked: whether the boot command line keeps the ";".
 - whyred_ui: SpringBoard watches /var/mobile/whyred-open and opens the URL written there with
   LSApplicationWorkspace openSensitiveURL (uiopen launches nothing here). /var/root/openfiles.sh restarts Files
   and the provider and opens Files (retries: the first open right after killall gets lost). The touch server
