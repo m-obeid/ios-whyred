@@ -39,5 +39,5 @@ Hold power + volume down for fastboot.
 `whyred/mkdual.sh KERNEL LINUX_BOOT_IMG` (with the same CMDLINE and WHYRED_* settings as mkboot.sh)
 writes `whyred/out/dual-boot.img`. Its kernel is gzip(shim | Linux Image at +0x80000 | XNU payload) plus
 the stock kernel's appended DTBs. Ramdisk and cmdline are the stock Linux ones. The shim draws Linux and
-iOS on the splash screen: volume up/down move, power starts, Linux starts after 5 s without a key.
+iOS on the splash screen: volume up/down move, power starts, Linux starts after 10 s without a key.
 Linux runs in place at 0x80080000 with ABL's DTB, as with the stock image.

@@ -139,8 +139,8 @@ static int fdt_chosen_num(uintptr_t dtb, const char *prop, uint64_t *out)
 int payload_find(uintptr_t dtb, uintptr_t *start, uintptr_t *end)
 {
 #ifdef BOOT_MENU
-	/* Dual image (build-dual.sh): the payload sits after the Linux Image, the ramdisk is Linux's. */
-	if (menu_payload(start, end))
+	/* Dual image (mkdual.py): the payload is packed behind Linux's initrd in the ramdisk. */
+	if (menu_payload(dtb, start, end))
 		return magic_at(*start);
 #endif
 	uintptr_t emb = ((uintptr_t)_end + 0xfff) & ~0xfffUL;

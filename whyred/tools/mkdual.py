@@ -3,13 +3,14 @@
 
   mkdual.py SHIM_IMAGE LINUX_BOOT_IMG XNU_PAYLOAD OUT_BOOT_IMG
 
-Kernel field: gzip(shim padded to 0x80000 | Linux Image | XNU payload, 4K aligned) followed by the
-Linux kernel's appended DTBs, so ABL picks and fixes up the same DTB as for stock Linux.
-The shim loads at 0x80000000 (text_offset 0), so the Linux Image runs in place at 0x80080000.
-The XNU payload overlaps Linux's bss, which only matters when Linux runs (then XNU is not needed).
-The shim header's image_size covers everything, so ABL puts the DTB and ramdisk after it.
-Ramdisk and cmdline: Linux's own. Header fields: the stock whyred values (mkbootimg reproduces the
-stock boot.img byte for byte with them).
+Kernel field: gzip(shim padded to 0x80000 | Linux Image) followed by the Linux kernel's appended
+DTBs, so ABL picks and fixes up the same DTB as for stock Linux. The shim loads at 0x80000000
+(text_offset 0), so the Linux Image runs in place at 0x80080000, and the image ends where the stock
+kernel ends (with the 17 MB payload inside the kernel blob ABL stayed in fastboot).
+Ramdisk: Linux's initrd, then (4K aligned) the XNU payload as LZ4 legacy frames (lz4 -l), which the
+shim unpacks for XNU and cuts off (/chosen linux,initrd-end) for Linux.
+Cmdline: Linux's own. Header fields: the stock whyred values (mkbootimg reproduces the stock boot.img
+byte for byte with them).
 """
 import gzip
 import struct
@@ -19,7 +20,7 @@ import tempfile
 import zlib
 
 LINUX_OFF = 0x80000
-MAGIC = b'WHYBOOT1'
+MAGIC = b'WHYBOOT2'
 
 
 def align(n, a):
@@ -55,16 +56,18 @@ def main():
     payload = open(payload_path, 'rb').read()
     assert payload[:8] == b'SWEETXNU', 'not an XNU payload (tools/mkpayload.py)'
 
-    xnu_off = align(LINUX_OFF + len(linux), 0x1000)
-    end = align(max(LINUX_OFF + linux_image_size, xnu_off + len(payload)), 0x1000)
+    lz = subprocess.run(['lz4', '-l', '-9', '-c', payload_path], check=True, capture_output=True).stdout
+    xnu_off = align(len(ramdisk), 0x1000)
+    end = LINUX_OFF + linux_image_size
 
     t = shim.find(MAGIC)
     assert t > 0 and shim.find(MAGIC, t + 1) < 0, 'boot table not found once'
-    shim[t + 8:t + 40] = struct.pack('<QQQQ', LINUX_OFF, len(linux), xnu_off, len(payload))
+    shim[t + 8:t + 56] = struct.pack('<QQQQQQ', LINUX_OFF, len(linux), len(ramdisk), xnu_off, len(lz), len(payload))
     shim[16:24] = struct.pack('<Q', end)            # image_size: ABL places DTB and ramdisk after this
 
     blob = bytes(shim) + bytes(LINUX_OFF - len(shim)) + linux
-    blob += bytes(xnu_off - len(blob)) + payload
+    initrd_size = len(ramdisk)
+    ramdisk = ramdisk + bytes(xnu_off - len(ramdisk)) + lz
 
     with tempfile.TemporaryDirectory() as tmp:
         kpath, rpath = tmp + '/kernel', tmp + '/ramdisk'
@@ -74,9 +77,10 @@ def main():
                         '--kernel_offset', '0x8000', '--ramdisk_offset', '0x01000000', '--tags_offset', '0x100',
                         '--os_version', '14.0.0', '--os_patch_level', '2026-09',
                         '--kernel', kpath, '--ramdisk', rpath, '--cmdline', cmdline, '-o', out_path], check=True)
-    print('shim 0x%x, Linux Image 0x%x at 0x%x (image_size 0x%x), XNU payload 0x%x at 0x%x, image_size 0x%x'
-          % (len(shim), len(linux), LINUX_OFF, linux_image_size, len(payload), xnu_off, end))
-    print('expected load: shim 0x80000000, Linux 0x80080000, end 0x%x' % (0x80000000 + end))
+    print('shim 0x%x, Linux Image 0x%x at 0x%x, image_size 0x%x (kernel ends at 0x%x)'
+          % (len(shim), len(linux), LINUX_OFF, end, 0x80000000 + end))
+    print('ramdisk: initrd 0x%x, XNU payload 0x%x as LZ4 0x%x at +0x%x, total 0x%x'
+          % (initrd_size, len(payload), len(lz), xnu_off, len(ramdisk)))
 
 
 if __name__ == '__main__':

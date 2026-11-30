@@ -96,3 +96,27 @@ exc_common:
 	bl	exc_handler
 6:	wfe
 	b	6b
+
+/*
+ * Linux trampoline (menu.c): copied behind the Linux Image and run from there, so it may overwrite the
+ * shim. x0 = DTB, x5 = destination, x6 = source, x7 = 8-byte words, x9 = entry. Ascending copy:
+ * the destination lies below the source.
+ */
+	.globl linux_tramp, linux_tramp_end
+	.balign 8
+linux_tramp:
+1:	cbz	x7, 2f
+	ldr	x8, [x6], #8
+	str	x8, [x5], #8
+	sub	x7, x7, #1
+	b	1b
+2:	dsb	sy
+	ic	iallu
+	dsb	sy
+	isb
+	mov	x1, #0
+	mov	x2, #0
+	mov	x3, #0
+	br	x9
+	.balign 8
+linux_tramp_end:
