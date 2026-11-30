@@ -1490,13 +1490,21 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   fpfs_fset_syncroot, fpfs_evict, fpfs_unset_evictable, fpfs_pkg_dirstat, ... (all 'J' ioctls).
 - Fix: whyred/userland/whyred_fp.c -> /usr/lib/whyred_fp.dylib, injected only into LocalStorageFileProvider
   (sandboxed, dyld honours DYLD_INSERT_LIBRARIES there: footprint -v shows it mapped). Interposers on ffsctl
-  and the four fpfs helpers do NOT reach fpfs_fgetfileattrs (call inside the cache). So the constructor NOPs
-  the "tbnz w0, #31, fail" after the ioctl in fpfs_fget_parent_syncroot (+0x2c), fpfs_fget_syncroot (+0x40)
-  and fpfs_is_evictable (+0x40), via vm_protect(R|W|COPY): works, no code-signing kill. Slide from
-  dlsym("fpfs_fgetfileattrs") (dlsym returns the interposer for hooked names). Each word is checked first.
-  Problems are written to <group 928922D0-...>/whyred_fp.log (no console, syslog lines did not show).
-- Result (log): no VFSItem errors; Files shows Test Folder with capabilities cap:rw-t (read-write). User check
-  of the screen and of New Folder still open. Thumbnail requests answer Cocoa 3328 (not supported): harmless?
+  and the fpfs helpers do NOT reach calls made inside the cache (fpfs_fgetfileattrs -> parent_syncroot).
+  So the constructor patches, in this process only (vm_protect R|W|COPY: works, no code-signing kill), the
+  "bl ffsctl" in six cache sites to "mov w0, #0": no syscall, errno untouched, zeroed result = "flag not
+  set". Sites (20H392, unslid; each word checked first; slide from dlsym("fpfs_fset_metadata"), which is not
+  interposed, since dlsym returns the interposer for hooked names): fpfs_fget_parent_syncroot 0x1a0504c18,
+  fpfs_fget_syncroot 0x1a0504bb8, fpfs_is_evictable 0x1a052a594, fpfs_pkg_dirstat 0x1a055efbc (0xc0284a20),
+  fpfs_pkg_enable_dirstat 0x1a055ef28 (0x80084a02), __pkg_fileattrs_update_block_invoke 0x1a056033c.
+  Problems only are written to <group 928922D0-...>/whyred_fp.log (no console; syslog lines did not show).
+- Two wrong turns: (1) a NOP on the error branch after the ioctl made the helpers return 0 but left ENOTTY
+  in errno; later code reported it ("<item> Inappropriate ioctl", FP -1005 "doesn't exist"). (2) Folders:
+  fpfs_openbyid_ext -> fpfs_fgethandle calls fpfs_pkg_dirstat for directories and accepts only ENOTSUP, so
+  every folder "did not exist": opening any folder showed the root, delete failed, new folders vanished
+  until re-entry. A temporary errno-tracing interposer set on 18 fpfs imports found both. The kernel's
+  fsgetpath/openbyid_np by file ID work on HFS+ (userland/tools/byid.c).
+- Result, user confirmed 2026-11-30: On My iPhone lists items, opens folders, creates and deletes folders.
 - Runtime only: kern.exec_inject="/usr/lib/whyred_ui.dylib *app backboardd fileproviderd;
   /usr/lib/whyred_fp.dylib LocalStorageFileProvider". The next image needs topaz_inject with both groups
   (commas for spaces; ";" separates groups: check the boot-arg parser keeps ";").
@@ -1505,4 +1513,5 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   and the provider and opens Files (retries: the first open right after killall gets lost). The touch server
   at :8765 was offline.
 - Removed again: the FileProvider debug logging profiles and com.apple.system.logging.plist; the Files and
-  fileproviderd probes in whyred_ui (never committed).
+  fileproviderd probes in whyred_ui (never committed); the errno tracer. Still open: saving a real file from
+  another app into On My iPhone; thumbnails answer Cocoa 3328 (not supported); the boot-arg for both groups.

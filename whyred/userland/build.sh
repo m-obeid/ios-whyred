@@ -27,3 +27,6 @@ clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -ffreestanding -fvisi
 ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -dylib -install_name /usr/lib/whyred_fp.dylib \
 	-adhoc_codesign out/whyred_fp.o stubs/libSystem.tbd stubs/FileProvider.tbd -o out/whyred_fp.dylib
 ls -l out/whyred_fp.dylib
+# byid: test tool, look a path up again by file ID (fsgetpath, openbyid_np)
+clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -ffreestanding -c tools/byid.c -o out/byid.o
+ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -adhoc_codesign out/byid.o stubs/libSystem.tbd -o out/byid

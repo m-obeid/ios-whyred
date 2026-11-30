@@ -4,5 +4,5 @@ targets:         [ arm64-ios ]
 install-name:    '/System/Library/Frameworks/FileProvider.framework/FileProvider'
 exports:
   - targets:     [ arm64-ios ]
-    symbols:     [ _fpfs_fget_syncroot, _fpfs_fget_parent_syncroot, _fpfs_fset_syncroot, _fpfs_is_evictable ]
+    symbols:     [ _fpfs_fget_syncroot, _fpfs_fget_parent_syncroot, _fpfs_fset_syncroot, _fpfs_is_evictable, _fpfs_fset_metadata ]
 ...

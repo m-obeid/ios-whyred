@@ -137,22 +137,23 @@ INTERPOSE(my_is_evictable, fpfs_is_evictable);
 
 /*
  * fpfs_fgetfileattrs (FileProvider, shared cache) calls fpfs_fget_parent_syncroot directly and fails the
- * item when it fails, so the interposers above never see it. Patch the error branch after the ioctl in
- * each helper to a NOP in this process only: on failure the zeroed result counts as "no sync root" /
- * "not evictable". Each site is checked against the 20H392 instruction word before writing.
+ * item when it fails, so the interposers above never see it. In this process only, the "bl ffsctl" in each
+ * helper becomes "mov w0, #0": no syscall, errno untouched (a NOP on the error branch left ENOTTY in errno
+ * and later code reported it), and the zeroed result reads as "no sync root" / "not evictable". Each word
+ * is checked against 20H392 before writing.
  */
 extern void *dlsym(void *handle, const char *name);
 extern int vm_protect(unsigned int task, unsigned long addr, unsigned long size, int set_max, int prot);
 extern unsigned int mach_task_self_;
 extern void sys_icache_invalidate(void *start, unsigned long len);
 
-/* 20H392 cache addresses (unslid); the slide comes from fpfs_fgetfileattrs, which is not interposed. */
-#define FGETFILEATTRS_UNSLID 0x1a055c054UL
+/* 20H392 cache addresses (unslid); the slide comes from fpfs_fset_metadata, which is not interposed. */
+#define ANCHOR_UNSLID 0x1a050566cUL          /* fpfs_fset_metadata */
 
 static unsigned long slide;
 
 static void
-nop_branch(const char *fn, unsigned long unslid, unsigned int want)
+skip_ioctl(const char *fn, unsigned long unslid, unsigned int want)
 {
 	unsigned int *insn = (unsigned int *)(unslid + slide);
 	if (*insn != want) {
@@ -164,7 +165,7 @@ nop_branch(const char *fn, unsigned long unslid, unsigned int want)
 		say("patch: vm_protect failed for ", fn);
 		return;
 	}
-	*insn = 0xd503201f;                                     /* nop */
+	*insn = 0x52800000;                                     /* mov w0, #0 */
 	vm_protect(mach_task_self_, page, 0x4000, 0, 0x1 | 0x4);       /* R | X */
 	sys_icache_invalidate(insn, 4);
 }
@@ -172,13 +173,19 @@ nop_branch(const char *fn, unsigned long unslid, unsigned int want)
 __attribute__((constructor)) static void
 whyred_fp_init(void)
 {
-	unsigned char *anchor = dlsym((void *)-2, "fpfs_fgetfileattrs");       /* RTLD_DEFAULT */
+	unsigned char *anchor = dlsym((void *)-2, "fpfs_fset_metadata");       /* RTLD_DEFAULT */
 	if (anchor == NULL) {
-		say("patch: no fpfs_fgetfileattrs", "");
+		say("patch: no fpfs_fset_metadata", "");
 		return;
 	}
-	slide = (unsigned long)anchor - FGETFILEATTRS_UNSLID;
-	nop_branch("fpfs_fget_parent_syncroot", 0x1a0504c1cUL, 0x37f800c0);
-	nop_branch("fpfs_fget_syncroot", 0x1a0504bbcUL, 0x37f80100);
-	nop_branch("fpfs_is_evictable", 0x1a052a598UL, 0x37f80100);
+	slide = (unsigned long)anchor - ANCHOR_UNSLID;
+	skip_ioctl("fpfs_fget_parent_syncroot", 0x1a0504c18UL, 0x9482fe14);
+	skip_ioctl("fpfs_fget_syncroot", 0x1a0504bb8UL, 0x9482fe2c);
+	skip_ioctl("fpfs_is_evictable", 0x1a052a594UL, 0x948267b5);
+	/* APFS directory stats (0xc0284a20 get, 0x80084a02 enable): fpfs_fgethandle accepts only ENOTSUP and
+	 * otherwise calls a folder missing, so every folder opened as the root and could not be removed. */
+	skip_ioctl("fpfs_pkg_dirstat", 0x1a055efbcUL, 0x9481952b);
+	skip_ioctl("fpfs_pkg_enable_dirstat", 0x1a055ef28UL, 0x94819550);
+	skip_ioctl("__pkg_fileattrs_update_block_invoke", 0x1a056033cUL, 0x9481904b);
 }
+
