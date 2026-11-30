@@ -21,6 +21,7 @@ Options (environment variables, listed in `build.sh`):
 | `EMMC=1` | Read-only eMMC probe |
 | `MSS=1` | Modem MBA boot probe |
 | `SCALE=n` | Console text scale (3 reads well through a webcam) |
+| `BOOT_MENU=1` | Boot menu (`menu.c`): Linux or XNU from one image, built by `whyred/mkdual.sh` |
 
 ## What it does on an XNU boot
 
@@ -32,3 +33,11 @@ Options (environment variables, listed in `build.sh`):
 
 An exception prints `!! EXCEPTION` with esr/elr/far and reboots after 60 s, which lands in Linux.
 Hold power + volume down for fastboot.
+
+## Boot menu (dual image)
+
+`whyred/mkdual.sh KERNEL LINUX_BOOT_IMG` (with the same CMDLINE and WHYRED_* settings as mkboot.sh)
+writes `whyred/out/dual-boot.img`. Its kernel is gzip(shim | Linux Image at +0x80000 | XNU payload) plus
+the stock kernel's appended DTBs. Ramdisk and cmdline are the stock Linux ones. The shim draws Linux and
+iOS on the splash screen: volume up/down move, power starts, Linux starts after 5 s without a key.
+Linux runs in place at 0x80080000 with ABL's DTB, as with the stock image.

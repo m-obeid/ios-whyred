@@ -65,3 +65,9 @@ int payload_find(uintptr_t dtb, uintptr_t *start, uintptr_t *end);
 int ramdisk_find(uintptr_t dtb, uintptr_t *start, uintptr_t *end);
 void gic_prepare(void);
 const char *xnu_boot(uintptr_t start, uintptr_t end);
+
+/* menu.c (BOOT_MENU) */
+int boot_menu(void);
+void __attribute__((noreturn)) linux_boot(uint64_t dtb);
+int menu_payload(uintptr_t *start, uintptr_t *end);
+const char *linux_check(void);

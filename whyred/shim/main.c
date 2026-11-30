@@ -541,6 +541,21 @@ void shim_main(uint64_t dtb)
 	mdp_probe();
 	con_clear();
 
+#ifdef BOOT_MENU
+	if (boot_menu() == 0) {
+		const char *e = linux_check();
+		if (e == 0)
+			linux_boot(dtb);
+		con_clear();
+		puts_("!! cannot start Linux: ");
+		puts_(e);
+		con_newline();
+		puts_("reboot to fastboot in 60 s");
+		delay_ms(60000);
+		reboot_to_fastboot();
+	}
+	con_clear();
+#endif
 	puts_("ios-whyred shim m2");
 	con_newline();
 
