@@ -1541,4 +1541,9 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   XNU's memory) and boots it as before.
 - Tested with fastboot boot (image sha256 9f443815a4bef6c9...): Linux via the countdown (Linux 4.19.325 up, Kernel code
   80080000-81ffffff), iOS via vol down + power (SSH, kern.exec_inject from the boot-args with whyred_fp).
-  Not flashed yet.
+- FLASHED 2026-12-01 with the user's OK: fastboot flash boot whyred/out/dual-boot.img (partition-size 0x4000000).
+  After fastboot reboot the phone showed the menu by itself and started Linux on the countdown (initrd-end
+  0x84471443, header kernel_size 0x17353cb). Restore: fastboot flash boot whyred/backup/boot-mmcblk0p58-20261201.img.
+- From now on the iOS kernel and boot-args live in the boot partition: a new kernel means mkdual.sh + flash.
+  fastboot boot of a plain mkboot.sh image still works for tests. Linux reboots land in the menu (10 s to Linux).
+  The iOS image inside: xnu-ios-1046files (kernel CI 46160864255, WHYRED_NATIVE=1 WHYRED_GPU_POOL=128).
