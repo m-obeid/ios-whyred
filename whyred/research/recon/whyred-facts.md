@@ -1561,3 +1561,24 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
   0 GL errors in both rounds. Kept on: /topaz/glargs "glsnap=1 glastc=1 glenv=FD_MESA_DEBUG=sysmem".
 - Seen in the idle log: "SWEET KEYS: read error pon-ok=0 gpio-ok=1 arb-status=0x1" now and then. The power key
   read fails at times. Suspect for the missing power-off slider, not checked.
+
+## IOSurface sums in glBindTexture (eagl 3200a3d .. 3510618, 2026-12-01)
+
+- eagl's profile line (time inside GL calls per entry) showed glBindTexture second after glDrawElements during
+  App Library scrolls. Cause: surface_changed() adds up the memory of every surface texture once every 2nd frame,
+  because some writers change a surface without moving its seed. Kernel side checked: trapUnlock bumps the seed
+  on every write unlock (patch 0046).
+- Rounds (App Library scroll about 20 s, frames of 100+ draws, every 20th frame logged; scratchpad q*.log):
+  A, userland CI 46682439697 (glquiet=2): 13 ms and 16 MB a frame of sums, busy frames 77 ms median, 10.6 fps.
+  B, glquiet=8: 6-7.5 ms of sums, 72 ms, 12.7 fps. The user saw nothing stale. An older eagl note says 8 made app
+     launches lag, so the default stays 2.
+  C, CI 46685089142 (four chains side by side): 11.5 ms for 16 MB, 76 ms median. Memory bound.
+  D, CI 46688184258 (logs changes only the sum saw): 6 such changes in about 600 frames plus Settings and Safari
+     launches, all A008 text masks under 45 KB (labels). Big surfaces never changed silently.
+  E, CI 46690166776 (first try lost its runner in the Mesa step, rerun passed): surfaces over 1 MB (glbig=KB)
+     are added up every 30th frame (glbigevery=N). Idle frames: 2 ms and 1.1 MB of sums a frame. Scroll round
+     not recorded yet. Installed on the phone, glargs "glsnap=1 glastc=1 glenv=FD_MESA_DEBUG=sysmem".
+- Phone measurements (whyred/userland/tools/surfbw.c, cpuhz.c, in /var/root): Gold about 1.8 GHz, reads from L1
+  10.8 GB/s, L2 4.5 GB/s, RAM 2 to 3.7 GB/s, IOSurface memory as fast as calloc memory (cached).
+- Still the largest cost: glDrawElements (about 14 ms a frame in scrolls), glTexImage2D, glFlush. GPU wait only
+  5-7 ms a frame. Next: profile what Mesa does on the CPU in a draw.
