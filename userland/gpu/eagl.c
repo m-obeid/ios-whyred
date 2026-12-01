@@ -351,6 +351,10 @@ static __thread struct eagl *current;
 static struct eagl *contexts[8];
 static uint32_t slot_calls[SLOTS];
 static uint64_t slot_us[SLOTS];         /* topaz: time spent in each entry */
+/* whyred: how often a quiet surface is added up (glquiet=N frames), and what adding up cost */
+static unsigned quiet_every = 2;
+static uint64_t sums_us, sums_bytes, sums_done;
+
 static int check_errors = 1;            /* ask the library for an error after every call (the first frames) */
 static int share_surfaces = 1;          /* boot-arg glcopy=1: 0 */
 /*
@@ -548,6 +552,8 @@ summary(struct eagl *e)
 				}
 			}
 		}
+		say("redwood-gl: surfaces added up: %llu us a frame, %llu KB a frame, %llu sums a frame (glquiet=%u)\n",
+		    sums_us / frames, (sums_bytes >> 10) / frames, sums_done / frames, quiet_every);
 		say("redwood-gl: profile: %llu us a frame in GL calls, %llu outside them; frames ended on big cores %llu, little %llu; "
 		    "most time: %s %llu, %s %llu, %s %llu, %s %llu, %s %llu us\n", e->gl_us / frames, (e->frame_us - e->gl_us) / frames,
 		    e->frames_on_p, e->frames_on_e, eagl_slot_name(top[0] * 8), slot_us[top[0]], eagl_slot_name(top[1] * 8),
@@ -742,15 +748,19 @@ surface_changed(struct eagl *e, struct image *image)
 	 * Adding up 11 MB was 3-4 ms a frame (glBindTexture). A memory whose sum has stayed the
 	 * same for 30 looks in a row is added up every 2nd frame only, until it changes again (8 made app launches lag).
 	 */
-	if (image->quiet >= 30 && image->looked != 0 && e->frames + 1 - image->looked < 2) {
+	if (image->quiet >= 30 && image->looked != 0 && e->frames + 1 - image->looked < quiet_every) {
 		return false;
 	}
 	image->looked = e->frames + 1;
+	uint64_t t0 = now_us();
 	for (size_t at = 0; at + 8 <= size; at += 8) {
 		memcpy(&word, base + at, 8);
 		sum = (sum ^ word) * 0x9e3779b97f4a7c15ull;
 		sum ^= sum >> 29;
 	}
+	sums_us += now_us() - t0;
+	sums_bytes += size;
+	sums_done++;
 	if (sum == image->sum) {
 		image->quiet++;
 		return false;
@@ -4673,6 +4683,9 @@ install(void)
 		full_precision = strstr(arguments, "glprecision=0") == NULL;
 		vblur_on = strstr(arguments, "vblur=0") != NULL ? 0 : strstr(arguments, "vblur=2") != NULL ? 2 : 1;
 		expand_luminance = strstr(arguments, "glla=0") == NULL;
+		if ((argument = strstr(arguments, "glquiet=")) != NULL && strtoul(argument + 8, NULL, 10) >= 1) {
+			quiet_every = (unsigned)strtoul(argument + 8, NULL, 10);
+		}
 		if ((argument = strstr(arguments, "glplain=")) != NULL) {
 			plain_draws = (int)strtoul(argument + 8, NULL, 10);
 		}
