@@ -353,7 +353,8 @@ static struct eagl *contexts[8];
 static uint32_t slot_calls[SLOTS];
 static uint64_t slot_us[SLOTS];         /* topaz: time spent in each entry */
 /* whyred: how often a quiet surface is added up (glquiet=N frames), and what adding up cost */
-static unsigned quiet_every = 2;
+static unsigned quiet_every = 2, big_every = 30;
+static size_t big_bytes = 1024 * 1024;
 static uint64_t sums_us, sums_bytes, sums_done, sums_silent, silent_told;
 
 static int check_errors = 1;            /* ask the library for an error after every call (the first frames) */
@@ -753,6 +754,14 @@ surface_changed(struct eagl *e, struct image *image)
 	 * same for 30 looks in a row is added up every 2nd frame only, until it changes again (8 made app launches lag).
 	 */
 	if (image->quiet >= 30 && image->looked != 0 && e->frames + 1 - image->looked < quiet_every) {
+		return false;
+	}
+	/*
+	 * whyred 2026-12-01: in an App Library scroll and two app launches the sums found 6 changes the
+	 * seed missed, all text masks under 45 KB, while big surfaces made up most of 16 MB a frame (10 ms).
+	 * One over glbig KB (default 1024) is added up every glbigevery-th frame only (default 30).
+	 */
+	if (size > big_bytes && image->looked != 0 && e->frames + 1 - image->looked < big_every) {
 		return false;
 	}
 	image->looked = e->frames + 1;
@@ -4720,6 +4729,12 @@ install(void)
 		full_precision = strstr(arguments, "glprecision=0") == NULL;
 		vblur_on = strstr(arguments, "vblur=0") != NULL ? 0 : strstr(arguments, "vblur=2") != NULL ? 2 : 1;
 		expand_luminance = strstr(arguments, "glla=0") == NULL;
+		if ((argument = strstr(arguments, "glbig=")) != NULL) {
+			big_bytes = (size_t)strtoul(argument + 6, NULL, 10) * 1024;
+		}
+		if ((argument = strstr(arguments, "glbigevery=")) != NULL && strtoul(argument + 11, NULL, 10) >= 1) {
+			big_every = (unsigned)strtoul(argument + 11, NULL, 10);
+		}
 		if ((argument = strstr(arguments, "glquiet=")) != NULL && strtoul(argument + 8, NULL, 10) >= 1) {
 			quiet_every = (unsigned)strtoul(argument + 8, NULL, 10);
 		}
