@@ -240,6 +240,7 @@ struct image {
 	unsigned looked;                /* ... the frame in which that memory was last looked at, */
 	uint64_t sum;                   /* ... and what it added up to */
 	unsigned quiet;                 /* ... how many sums in a row came out the same */
+	unsigned silent;                /* whyred: changes the sum found with the seed unmoved */
 	bool sub_ok;                    /* ... refilled with glTexSubImage2D (until that fails) */
 	GLenum to, internal, format, type;
 	uint32_t plane, seed;
@@ -353,7 +354,7 @@ static uint32_t slot_calls[SLOTS];
 static uint64_t slot_us[SLOTS];         /* topaz: time spent in each entry */
 /* whyred: how often a quiet surface is added up (glquiet=N frames), and what adding up cost */
 static unsigned quiet_every = 2;
-static uint64_t sums_us, sums_bytes, sums_done;
+static uint64_t sums_us, sums_bytes, sums_done, sums_silent, silent_told;
 
 static int check_errors = 1;            /* ask the library for an error after every call (the first frames) */
 static int share_surfaces = 1;          /* boot-arg glcopy=1: 0 */
@@ -552,8 +553,9 @@ summary(struct eagl *e)
 				}
 			}
 		}
-		say("redwood-gl: surfaces added up: %llu us a frame, %llu KB a frame, %llu sums a frame (glquiet=%u)\n",
-		    sums_us / frames, (sums_bytes >> 10) / frames, sums_done / frames, quiet_every);
+		say("redwood-gl: surfaces added up: %llu us a frame, %llu KB a frame, %llu sums a frame (glquiet=%u), %llu changes "
+		    "with the seed unmoved in all\n", sums_us / frames, (sums_bytes >> 10) / frames, sums_done / frames, quiet_every,
+		    sums_silent);
 		say("redwood-gl: profile: %llu us a frame in GL calls, %llu outside them; frames ended on big cores %llu, little %llu; "
 		    "most time: %s %llu, %s %llu, %s %llu, %s %llu, %s %llu us\n", e->gl_us / frames, (e->frame_us - e->gl_us) / frames,
 		    e->frames_on_p, e->frames_on_e, eagl_slot_name(top[0] * 8), slot_us[top[0]], eagl_slot_name(top[1] * 8),
@@ -732,6 +734,8 @@ surface_shared(struct eagl *e, struct image *image)
  * a frame, when the texture is about to be drawn with, the memory is added up, and copied again
  * if the sum has changed.
  */
+static bool silent_change(struct eagl *e, struct image *image);
+
 static bool
 surface_changed(struct eagl *e, struct image *image)
 {
@@ -1499,11 +1503,33 @@ my_glBindTexture(void *context, GLenum target, GLuint texture)
 		e->bound[e->unit] = texture;
 	}
 	if (texture != 0 && e->image_count != 0 && (image = image_of(e, texture)) != NULL && !image->shared &&
-	    (!image->target ? IOSurfaceGetSeed(image->surface) != image->seed || surface_changed(e, image) :
+	    (!image->target ? IOSurfaceGetSeed(image->surface) != image->seed || silent_change(e, image) :
 	    image->wrapped && !image->painted && surface_changed(e, image))) {
 		surface_to_texture(e, image);
 	}
 	EAGL_LEAVE(e, 0x30);
+}
+
+/* whyred: a change only the sum saw (the seed stayed): which surfaces need adding up at all */
+static bool
+silent_change(struct eagl *e, struct image *image)
+{
+	if (!surface_changed(e, image)) {
+		return false;
+	}
+	sums_silent++;
+	image->silent++;
+	if (silent_told < 60 || (image->silent & (image->silent - 1)) == 0) {
+		uint32_t pf = IOSurfaceGetPixelFormat(image->surface);
+
+		silent_told++;
+		say("redwood-gl: silent change %u of surface %u (%zux%zu %.4s, %zu bytes a row%s), texture %u, frame %u\n",
+		    image->silent, IOSurfaceGetID(image->surface), IOSurfaceGetWidth(image->surface),
+		    IOSurfaceGetHeight(image->surface), (const char *)&(uint32_t){ __builtin_bswap32(pf) },
+		    IOSurfaceGetBytesPerRow(image->surface), image->wrapped ? ", client memory" : "", image->texture,
+		    e->frames + 1);
+	}
+	return true;
 }
 
 static void
