@@ -30,3 +30,9 @@ ls -l out/whyred_fp.dylib
 # byid: test tool, look a path up again by file ID (fsgetpath, openbyid_np)
 clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -ffreestanding -c tools/byid.c -o out/byid.o
 ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -adhoc_codesign out/byid.o stubs/libSystem.tbd -o out/byid
+# surfbw: CPU read speed of IOSurface memory against calloc memory
+clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -ffreestanding -c tools/surfbw.c -o out/surfbw.o
+ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -adhoc_codesign out/surfbw.o stubs/libSystem.tbd stubs/CoreFoundation.tbd stubs/IOSurface.tbd -o out/surfbw
+# cpuhz: the CPU clock, from dependent adds
+clang -target arm64-apple-ios16.0 -O2 -fno-stack-protector -ffreestanding -c tools/cpuhz.c -o out/cpuhz.o
+ld64.lld -arch arm64 -platform_version ios 16.0 16.0 -adhoc_codesign out/cpuhz.o stubs/libSystem.tbd -o out/cpuhz
