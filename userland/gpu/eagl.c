@@ -753,11 +753,22 @@ surface_changed(struct eagl *e, struct image *image)
 	}
 	image->looked = e->frames + 1;
 	uint64_t t0 = now_us();
-	for (size_t at = 0; at + 8 <= size; at += 8) {
-		memcpy(&word, base + at, 8);
-		sum = (sum ^ word) * 0x9e3779b97f4a7c15ull;
-		sum ^= sum >> 29;
+	/* four chains side by side: one chain waits on its multiply and ran at about 1.3 GB/s */
+	uint64_t lane[4] = { sum, sum + 1, sum + 2, sum + 3 };
+	size_t at = 0;
+	for (; at + 32 <= size; at += 32) {
+		for (unsigned k = 0; k < 4; k++) {
+			memcpy(&word, base + at + 8 * k, 8);
+			lane[k] = (lane[k] ^ word) * 0x9e3779b97f4a7c15ull;
+			lane[k] ^= lane[k] >> 29;
+		}
 	}
+	for (; at + 8 <= size; at += 8) {
+		memcpy(&word, base + at, 8);
+		lane[0] = (lane[0] ^ word) * 0x9e3779b97f4a7c15ull;
+		lane[0] ^= lane[0] >> 29;
+	}
+	sum = lane[0] ^ (lane[1] * 3) ^ (lane[2] * 5) ^ (lane[3] * 7);
 	sums_us += now_us() - t0;
 	sums_bytes += size;
 	sums_done++;
