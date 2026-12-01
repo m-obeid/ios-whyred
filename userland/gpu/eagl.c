@@ -2360,13 +2360,13 @@ draw_box(struct eagl *e, GLenum type, const void *indices, GLint first, GLsizei 
 	    count > 4096 || m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1) {
 		return false;
 	}
-	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &buffer);
+	glGetIntegerv(0x8894 /* GL_ARRAY_BUFFER_BINDING */, &buffer);
 	if (buffer != 0) {
 		return false;
 	}
 	if (indices != NULL) {
-		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &buffer);
-		if (buffer != 0 || (type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_INT)) {
+		glGetIntegerv(0x8895 /* GL_ELEMENT_ARRAY_BUFFER_BINDING */, &buffer);
+		if (buffer != 0 || (type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_BYTE && type != 0x1405 /* GL_UNSIGNED_INT */)) {
 			return false;
 		}
 	}
