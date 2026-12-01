@@ -1547,3 +1547,17 @@ stackshot; symbolicate 509 frames as 0x180000000 + offset with `ipsw dyld a2s`).
 - From now on the iOS kernel and boot-args live in the boot partition: a new kernel means mkdual.sh + flash.
   fastboot boot of a plain mkboot.sh image still works for tests. Linux reboots land in the menu (10 s to Linux).
   The iOS image inside: xnu-ios-1046files (kernel CI 46160864255, WHYRED_NATIVE=1 WHYRED_GPU_POOL=128).
+
+## Target reads skip the flush (eagl f707d4f, 840f436, userland CI 46542010483, 2026-12-01)
+
+- eagl tracks a dirty box in vertex space since the last flush. A target read whose box misses it, with the same
+  target and matrix, skips the texture barrier. glfetchskip=0 turns it off. Installed on the phone (backup
+  /topaz/lib/libtopaz-gl.dylib.prefetchskip, /topaz/glargs.prefetchskip). Local copy:
+  whyred/out/topaz-gl-46542010483.
+- Measured, App Library scrolling about 20 s, frames of 100+ draws, every 20th frame logged:
+  glfetchskip=0: median 102.5 ms (16 sampled), 8.5 frames a second, 56412 reads, 0 without a flush.
+  skip on: median 89.0 ms (9 sampled), 10.0 frames a second, 3164 reads since the restart, 382 (12%) without a flush.
+- About 13% faster. Most reads overlap what was drawn since the last flush, so the box test catches few.
+  0 GL errors in both rounds. Kept on: /topaz/glargs "glsnap=1 glastc=1 glenv=FD_MESA_DEBUG=sysmem".
+- Seen in the idle log: "SWEET KEYS: read error pon-ok=0 gpio-ok=1 arb-status=0x1" now and then. The power key
+  read fails at times. Suspect for the missing power-off slider, not checked.
